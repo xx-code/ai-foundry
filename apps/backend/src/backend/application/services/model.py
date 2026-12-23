@@ -273,7 +273,6 @@ class ModelService:
             mcp_tool_names = {}
             if user_id is not None:
                 mcp_tools = self._user_mcp_tool_service.get_mcp_servers(user_id).get_or_throw()
-                print(mcp_tools.items)
                 mcp_tool_names = { tool.id : tool.app for tool in mcp_tools.items }
 
 
