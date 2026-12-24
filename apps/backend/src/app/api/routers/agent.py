@@ -16,6 +16,8 @@ from app.api.schemas.agent import (
     UpdateAgentRequest,
 )
 from app.api.schemas.base import CreatedResponse, ListResponse
+from app.api.schemas.playbook import AgentPlaybookResponse
+from app.application.services.dto.agent import AddAgentPlaybookDto
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 logger = logging.getLogger(__name__)
@@ -90,6 +92,43 @@ def remove_tool(
     service: AgentServiceDep,
 ) -> None:
     service.remove_tool(agent_id, tool_id, user_id).get_or_throw()
+
+
+@router.get("/{agent_id}/playbooks", response_model=ListResponse[AgentPlaybookResponse])
+def get_agent_playbooks(
+    agent_id: UUID,
+    user_id: CurrentUserIdDep,
+    service: AgentServiceDep,
+) -> ListResponse[AgentPlaybookResponse]:
+    playbooks = service.get_agent_playbooks(agent_id, UUID(user_id)).get_or_throw()
+    return ListResponse(
+        items=[AgentPlaybookResponse.from_service(item) for item in playbooks.items],
+        total=playbooks.total,
+    )
+
+
+@router.put("/{agent_id}/playbook/{playbook_id}", status_code=status.HTTP_201_CREATED)
+def add_playbook(
+    agent_id: UUID,
+    playbook_id: UUID,
+    user_id: CurrentUserIdDep,
+    service: AgentServiceDep,
+) -> None:
+    service.add_playbook(AddAgentPlaybookDto(
+        agent_id=agent_id,
+        user_id=UUID(user_id),
+        playbook_id=playbook_id,
+    )).get_or_throw()
+
+
+@router.delete("/{agent_id}/playbook/{agent_playbook_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_playbook(
+    agent_id: UUID,
+    agent_playbook_id: UUID,
+    user_id: CurrentUserIdDep,
+    service: AgentServiceDep,
+) -> None:
+    service.remove_playbook(UUID(user_id), agent_playbook_id).get_or_throw()
 
 
 @router.post("/{agent_id}/run", response_model=AgentRunResponse)

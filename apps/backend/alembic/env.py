@@ -18,6 +18,8 @@ from app.infra.persistence.sqlalchemy.models import (  # noqa: F401
     UserPasswordModel,
     AgentModel,
     AgentToolModel,
+    PlaybookModel,
+    AgentPlaybookModel,
 )
 
 # Load .env from the backend root (apps/backend/.env).
