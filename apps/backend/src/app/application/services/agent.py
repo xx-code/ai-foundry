@@ -1,0 +1,390 @@
+import logging
+from collections.abc import Iterator
+from uuid import UUID
+
+from app.application.adapters.chat_temporal_session import ChatTemporalSession
+from app.application.services.ai_provider_key import AiProviderKeyService
+from app.application.services.ai_tool import AiToolService
+from app.application.services.dto.ai_tool import ToolSelectionDto
+from app.domain.enums.model_reasoning import ModelReasoning
+from langchain.chat_models import init_chat_model
+from langchain.agents import create_agent
+from langchain.messages import AIMessageChunk, AIMessage, SystemMessage
+from langchain.agents.middleware import ToolRetryMiddleware, ModelRetryMiddleware
+
+from app.application.adapters.mcp_client_tool import McpClientTool
+from app.application.services.dto.agent import AddAgentToolDto, AgentDto, AskAgentDto, CreateAgentDto, UpdateAgentDto
+from app.application.services.dto.base import CreatedDto, ListDto, Result
+from app.application.services.dto.chat import ChatModelDto
+from app.application.services.user_mcp_tool import UserMcpToolServerService
+from app.domain.entities.agent import Agent
+from app.domain.entities.agent_tool import AgentTool
+from app.domain.entities.model import Model
+from app.domain.entities.user import User
+from app.domain.enums.ai_tool import AiToolType
+from app.domain.exception import ForbiddenException, NotFoundException
+from app.domain.queries.comparator import Comparator
+from app.domain.queries.condition import Condition
+from app.domain.queries.query import Query
+from app.domain.repositories.repository import Repository
+from app.domain.repositories.unit_of_work import UnitOfWork
+
+logger = logging.getLogger(__name__)
+
+ROLE_MAP = {"human": "user", "ai": "assistant", "system": "system", "tool": "tool"}
+
+
+class AgentService:
+    def __init__(
+            self,
+            user_repo: Repository[User],
+            agent_repo: Repository[Agent],
+            agent_tool_repo: Repository[AgentTool],
+            model_repo: Repository[Model],
+            user_mcp_service: UserMcpToolServerService,
+            mcp_client_tools: McpClientTool,
+            ai_tool_service: AiToolService,
+            ai_provider_key_service: AiProviderKeyService,
+            chat_session: ChatTemporalSession,
+            uow: UnitOfWork) -> None:
+        self._user_repo = user_repo
+        self._agent_repo = agent_repo
+        self._model_repo = model_repo
+        self._user_mcp_service = user_mcp_service
+        self._agent_tool_repo = agent_tool_repo
+        self._mcp_client_tools = mcp_client_tools
+        self._ai_tool_service = ai_tool_service
+        self._chat_session = chat_session
+        self._ai_provider_key_service = ai_provider_key_service
+        self._uow = uow
+
+    def get_agent(self, agent_id: str) -> Result[AgentDto]:
+        try:
+            agent = self._agent_repo.get(UUID(agent_id))
+
+            if agent is None:
+                raise NotFoundException(
+                    "AGENT_NOT_FOUND", "agent est introuvable")
+
+            model = self._model_repo.get(agent.model_id)
+            if model is None:
+                raise NotFoundException(
+                    "AGENT_MODEL_NOT_FOUND", "modele de l'agent est introuvable")
+
+            query = Query(
+                conditions=(
+                    Condition(field="agent_id",
+                              operator=Comparator.EQUAL, value=agent.id),
+                )
+            )
+
+            agent_tools = list(self._agent_tool_repo.get_all(query).items)
+            mcp_tools = self._user_mcp_service.get_mcp_servers(
+                str(agent.user_id)).get_or_throw()
+            mcp_tool_names = {tool.id: tool.app for tool in mcp_tools.items}
+
+            return Result.success(AgentDto.from_model(agent, model, mcp_tool_names, agent_tools))
+        except Exception as e:
+            return Result.fail(e)
+
+    def get_agents(self, user_id: UUID) -> Result[ListDto[AgentDto]]:
+        try:
+            user = self._user_repo.get(user_id)
+
+            if user is None:
+                raise NotFoundException(
+                    "USER_NOT_FOUND", "l'utilisateur est introuvable")
+
+            query = Query(
+                conditions=(
+                    Condition(field="user_id",
+                              operator=Comparator.EQUAL, value=user_id),
+                )
+            )
+            agents = self._agent_repo.get_all(query=query)
+            models = self._model_repo.get_many_by_ids(
+                ids=[str(agent.model_id) for agent in agents.items])
+            models_by_id = {str(model.id): model for model in models}
+
+            agent_dtos = []
+            for agent in agents.items:
+                model = models_by_id.get(str(agent.model_id))
+                if model is None:
+                    raise NotFoundException(
+                        "AGENT_MODEL_NOT_FOUND", "modele de l'agent est introuvable")
+                agent_dtos.append(AgentDto.from_model(agent, model))
+
+            return Result.success(
+                ListDto(
+                    items=agent_dtos,
+                    total=agents.total
+                )
+            )
+        except Exception as e:
+            return Result.fail(e)
+
+    def register_agent(self, input: CreateAgentDto) -> Result[CreatedDto]:
+        try:
+            user_id = UUID(input.user_id)
+            user = self._user_repo.get(user_id)
+            if user is None:
+                raise NotFoundException(
+                    "USER_NOT_FOUND", "l'utilisateur est introuvable")
+
+            model = self._model_repo.get(UUID(input.model_id))
+            if model is None:
+                raise NotFoundException(
+                    "MODEL_NOT_FOUND", "le model est introuvable")
+
+            new_agent = Agent(user_id, input.name, model.id, input.instruction)
+
+            self._agent_repo.create(new_agent)
+            self._uow.commit()
+
+            return Result.success(CreatedDto(str(new_agent.id)))
+        except Exception as e:
+            return Result.fail(e)
+
+    def update_agent(self, input: UpdateAgentDto) -> Result[None]:
+        try:
+            user_id = UUID(input.user_id)
+            user = self._user_repo.get(user_id)
+
+            if user is None:
+                raise NotFoundException(
+                    "USER_NOT_FOUND", "l'utilisateur est introuvable")
+
+            agent = self._agent_repo.get(UUID(input.agent_id))
+            if agent is None:
+                raise NotFoundException(
+                    "AGENT_NOT_FOUND", "l'agent est introuvable")
+
+            if input.name is not None:
+                agent.set_name(input.name)
+
+            agent.set_instruction(input.instruction)
+
+            if input.model_id is not None:
+                model = self._model_repo.get(UUID(input.model_id))
+                if model is None:
+                    raise NotFoundException(
+                        "MODEL_NOT_FOUND", "model est introuvable")
+                agent.set_model_id(UUID(input.model_id))
+
+            if agent.has_changed:
+                self._agent_repo.update(agent)
+                self._uow.commit()
+
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def delete_agent(self, id: str, user_id: str) -> Result[None]:
+        try:
+            agent = self._agent_repo.get(UUID(id))
+            if agent is None:
+                raise NotFoundException(
+                    "AGENT_NOT_FOUND", "l'agent est introuvable")
+
+            if agent.user_id != UUID(user_id):
+                raise ForbiddenException("AGENT_USER_FORBIDDEN")
+
+            self._agent_repo.delete(str(agent.id))
+
+            self._uow.commit()
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def add_tool(
+                self,
+                input: AddAgentToolDto,
+            ) -> Result[None]:
+        try:
+            agent_id = UUID(input.agent_id)
+            agent = self._agent_repo.get(agent_id)
+            if agent is None:
+                raise NotFoundException(
+                    "AGENT_NOT_FOUND", "agent est introuvable")
+
+            if UUID(input.user_id) != agent.user_id:
+                raise ForbiddenException("MODEL_USER_FORBIDDEN")
+
+            tool = AgentTool(
+                agent_id=agent_id,
+                tool_id="",
+                tool_type=AiToolType.WEB_SEARCH
+            )
+            if input.type == AiToolType.CODE_INTERPRETOR or input.type == AiToolType.WEB_SEARCH:
+                tool = AgentTool(
+                    agent_id=tool.agent_id,
+                    tool_id=input.type.value,
+                    tool_type=input.type
+                )
+            else:
+                mcp_server = self._user_mcp_service.get_user_mcp_server(
+                    input.tool_id).get_or_throw()
+                tool = AgentTool(
+                    agent_id=tool.agent_id,
+                    tool_id=str(mcp_server.id),
+                    tool_type=AiToolType.MCP_SERVER
+                )
+
+            self._agent_tool_repo.create(tool)
+            self._uow.commit()
+
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def remove_tool(
+                self,
+                agent_id: str,
+                id: str,
+                user_id: str
+            ) -> Result[None]:
+        try:
+            agent = self._agent_repo.get(UUID(agent_id))
+            if agent is None:
+                raise NotFoundException(
+                    "AGENT_NOT_FOUND", "agent est introuvable")
+
+            if agent.user_id != UUID(user_id):
+                raise ForbiddenException("AGENT_USER_FORBIDDEN")
+
+            tool = self._agent_tool_repo.get(UUID(id))
+            if tool is None:
+                raise NotFoundException(
+                    "AGENT_TOOL_NOT_FOUND", "le tool du model est introuvable")
+
+            if tool.agent_id != UUID(agent_id):
+                raise ForbiddenException(
+                    "DELETE_TOOL_AGENT_FORBIDDEN", "the tool is not bellow the agent")
+
+            self._agent_tool_repo.delete(id)
+            self._uow.commit()
+
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def _prepare_agent(self, ask: AskAgentDto):
+        history = self._chat_session.get_conversation_session(ask.session_id)
+        agent_info = self.get_agent(str(ask.agent_id)).get_or_throw()
+        provider_key = self._ai_provider_key_service.get_api_key(
+            str(agent_info.provider_key_id)).get_or_throw()
+        tools = self._ai_tool_service.list_tools([
+            ToolSelectionDto(tool_id=tool.tool_id, tool_type=tool.tool_type) for tool in agent_info.tools
+        ]).get_or_throw()
+
+        reasoning = agent_info.model_params.reasoning
+        model = init_chat_model(
+            model=agent_info.model_name,
+            api_key=provider_key.api_key,
+            temperature=agent_info.model_params.temperature,
+            timeout=agent_info.model_params.timeout,
+            max_tokens=agent_info.model_params.max_tokens,
+            reasoning_effort=None if reasoning == ModelReasoning.NONE else reasoning,
+        )
+
+        agent = create_agent(
+            name=agent_info.name,
+            model=model,
+            tools=tools,
+            middleware=[
+                ToolRetryMiddleware(
+                    max_retries=3,
+                    backoff_factor=2.0,
+                    initial_delay=1.0,
+                    max_delay=60.0,
+                    on_failure="continue"
+                ),
+                ModelRetryMiddleware(
+                    max_retries=3,
+                    backoff_factor=2.0,
+                    initial_delay=1.0
+                ),
+            ]
+        )
+
+        if not history and agent_info.instruction:
+            history.append(SystemMessage(agent_info.instruction))
+
+        history.append(ask.message)
+
+        # role map can break if langchain make an update
+        payload = {
+            "messages": [{"role": ROLE_MAP.get(msg.type, msg.type), "content": msg.content} for msg in history]
+        }
+
+        return agent, history, payload
+
+    @staticmethod
+    def _extract_text(content) -> str:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "".join(
+                block.get("text", "")
+                for block in content
+                if isinstance(block, dict) and block.get("type") == "text"
+            )
+        return ""
+
+    def run_agent(self, ask: AskAgentDto) -> Result[ChatModelDto]:
+        try:
+            agent, history, payload = self._prepare_agent(ask)
+
+            result = agent.invoke(payload)    # type: ignore
+
+            last_ai = next((m for m in reversed(result.get("messages", [])) if isinstance(m, AIMessage)), None)
+            content = last_ai.content if last_ai else ""
+            usage = getattr(last_ai, "usage_metadata", None) if last_ai else None
+
+            history.append(AIMessage(content=content))
+            session_id = self._chat_session.save_session(ask.session_id, history)
+
+            return Result.success(ChatModelDto(
+                response=content,
+                session_id=session_id,
+                usage_info=usage,
+                tool_usage=[]
+            ))
+        except Exception as e:
+            return Result.fail(e)
+
+    def run_agent_stream(self, ask: AskAgentDto) -> Iterator[ChatModelDto]:
+        agent, history, payload = self._prepare_agent(ask)
+        full_text_parts: list[str] = []
+        usage = None
+
+        for chunk, _metadata in agent.stream(payload, stream_mode="messages"):  # type: ignore
+            # Ignorer chunk of tools
+            if not isinstance(chunk, (AIMessageChunk, AIMessage)):
+                logger.info(f"Call tool: {chunk}")
+                continue
+
+            chunk_text = self._extract_text(chunk.content)
+            if chunk_text:
+                full_text_parts.append(chunk_text)
+                yield ChatModelDto(
+                    response=chunk_text,
+                    session_id=ask.session_id,
+                    usage_info=None,
+                    tool_usage=[]
+                )
+
+            if getattr(chunk, "usage_metadata", None):
+                usage = chunk.usage_metadata
+
+        full_content = "".join(full_text_parts)
+        history.append(AIMessage(content=full_content))
+        session_id = self._chat_session.save_session(ask.session_id, history)
+
+        if usage:
+            yield ChatModelDto(
+                response="",
+                session_id=session_id,
+                usage_info=usage,
+                tool_usage=[]
+            )
