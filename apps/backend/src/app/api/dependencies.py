@@ -11,12 +11,15 @@ from cachetools import TTLCache
 
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
 from app.application.services.chat import ChatService
+from app.application.services.agent import AgentService
 from app.domain.repositories.model_repository import ModelRepository
 from app.infra.adapters.chat_temporal_session import ChatTemporalSessionTTLCache
 from app.infra.persistence.sqlalchemy.repositories.model import SqlAlchemyModelRepository
 from app.infra.persistence.sqlalchemy.repositories.model_tool import (
     SqlAlchemyModelToolRepository,
 )
+from app.infra.persistence.sqlalchemy.repositories.agent import SqlAlchemyAgentRepository
+from app.infra.persistence.sqlalchemy.repositories.agent_tool import SqlAlchemyAgentToolRepository
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import create_engine
@@ -33,6 +36,8 @@ from app.application.services.user import UserService
 from app.application.services.user_mcp_tool import UserMcpToolServerService
 from app.domain.entities.ai_provider_key import AiProviderKey
 from app.domain.entities.audit import Audit
+from app.domain.entities.agent import Agent
+from app.domain.entities.agent_tool import AgentTool
 from app.domain.entities.model_tool import ModelTool
 from app.domain.entities.user_mcp_server import UserMcpServer
 from app.domain.repositories.repository import Repository
@@ -163,6 +168,14 @@ def get_user_mcp_server_repository(session: SessionDep) -> Repository[UserMcpSer
     return SqlAlchemyUserMcpServerRepository(session)
 
 
+def get_agent_repository(session: SessionDep) -> Repository[Agent]:
+    return SqlAlchemyAgentRepository(session)
+
+
+def get_agent_tool_repository(session: SessionDep) -> Repository[AgentTool]:
+    return SqlAlchemyAgentToolRepository(session)
+
+
 def get_uow(session: SessionDep) -> UnitOfWork:
     return SqlAlchemyUnitOfWork(session)
 
@@ -277,6 +290,32 @@ def get_chat_service(
     )
 
 
+def get_agent_service(
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
+    agent_repo: Annotated[Repository[Agent], Depends(get_agent_repository)],
+    agent_tool_repo: Annotated[Repository[AgentTool], Depends(get_agent_tool_repository)],
+    model_repo: Annotated[ModelRepository, Depends(get_model_repository)],
+    user_mcp_service: Annotated[UserMcpToolServerService, Depends(get_user_mcp_tool_service)],
+    mcp_client_tools: McpClientToolDep,
+    ai_tool_service: Annotated[AiToolService, Depends(get_ai_tool_service)],
+    ai_provider_key_service: Annotated[AiProviderKeyService, Depends(get_ai_provider_key_service)],
+    chat_session: Annotated[ChatTemporalSession, Depends(get_chat_temporal_session_cache)],
+    uow: Annotated[UnitOfWork, Depends(get_uow)],
+) -> AgentService:
+    return AgentService(
+        user_repo=user_repo,
+        agent_repo=agent_repo,
+        agent_tool_repo=agent_tool_repo,
+        model_repo=model_repo,
+        user_mcp_service=user_mcp_service,
+        mcp_client_tools=mcp_client_tools,
+        ai_tool_service=ai_tool_service,
+        ai_provider_key_service=ai_provider_key_service,
+        chat_session=chat_session,
+        uow=uow,
+    )
+
+
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 UserMcpServerServiceDep = Annotated[UserMcpToolServerService, Depends(
     get_user_mcp_tool_service)]
@@ -284,3 +323,4 @@ AiProviderKeyServiceDep = Annotated[AiProviderKeyService, Depends(
     get_ai_provider_key_service)]
 ModelServiceDep = Annotated[ModelService, Depends(get_model_service)]
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
+AgentServiceDep = Annotated[AgentService, Depends(get_agent_service)]

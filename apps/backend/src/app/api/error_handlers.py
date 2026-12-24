@@ -3,8 +3,9 @@ import logging
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
-from app.domain.exception import (  # adapt to your path
+from app.domain.exception import (
     AlreadyExistException,
+    ForbiddenException,
     NotFoundException,
     UnAuthorizedException,
     ValidationException,
@@ -25,6 +26,10 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(UnAuthorizedException)
     async def _unauthorized(_: Request, exc: UnAuthorizedException) -> JSONResponse:
         return JSONResponse(_body(exc.keyError, exc.message), status.HTTP_401_UNAUTHORIZED)
+
+    @app.exception_handler(ForbiddenException)
+    async def _forbidden(_: Request, exc: ForbiddenException) -> JSONResponse:
+        return JSONResponse(_body(exc.keyError, exc.message), status.HTTP_403_FORBIDDEN)
 
     @app.exception_handler(NotFoundException)
     async def _not_found(_: Request, exc: NotFoundException) -> JSONResponse:

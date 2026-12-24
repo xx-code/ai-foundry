@@ -16,7 +16,7 @@ class UserModel(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     email: Mapped[str] = mapped_column(String(100), unique=True)
-    user_name: Mapped[str] = mapped_column(String(30), unique=True)
+    user_name: Mapped[str] = mapped_column(String(100), unique=True)
     external_id: Mapped[str] = mapped_column(String(100), index=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

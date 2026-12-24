@@ -1,11 +1,14 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
+from uuid import UUID
 
 from app.domain.entities.agent import Agent
 from app.domain.entities.agent_tool import AgentTool
 from app.domain.entities.model import Model
 from app.domain.enums.ai_tool import AiToolType
 from app.domain.enums.mcp_client import McpClientApp
+from app.domain.value_objects.model_params import ModelParams
+from langchain.messages import HumanMessage
 
 
 @dataclass
@@ -30,7 +33,7 @@ class CreateAgentDto:
     user_id: str
     name: str
     model_id: str
-    instruction: str
+    instruction: str | None
 
 
 @dataclass
@@ -57,6 +60,8 @@ class AgentDto:
     name: str
     model_id: str
     model_name: str
+    provider_key_id: UUID
+    model_params: ModelParams
     instruction: str
     tools: list[AgentToolDto] = field(default_factory=list)
 
@@ -72,10 +77,19 @@ class AgentDto:
             id=str(agent.id),
             name=agent.name,
             model_id=str(model.id),
-            model_name=model.name,
+            model_name=model.provider_model_id,
+            model_params=model.params,
+            provider_key_id=model.provider_key_id,
             instruction=agent.instruction if agent.instruction is not None else model.default_instruction,
             tools=[
                 AgentToolDto.from_model(agent_tool, mcp_app_names)
                 for agent_tool in (agent_tools or [])
             ]
         )
+
+
+@dataclass
+class AskAgentDto:
+    agent_id: UUID
+    message: HumanMessage
+    session_id: str

@@ -47,5 +47,6 @@ class Agent(Entity):
         return self._instruction
 
     def set_instruction(self, instruction: str | None):
-        if self._instruction != self.instruction:
+        if self._instruction != instruction:
             self._instruction = instruction
+            self._mark_changed()

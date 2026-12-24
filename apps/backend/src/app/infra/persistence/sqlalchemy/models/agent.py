@@ -1,0 +1,51 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from sqlalchemy import DateTime, ForeignKey, String, Text, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.domain.entities.agent import Agent
+
+from .base import Base
+
+
+class AgentModel(Base):
+    __tablename__ = "agents"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+    )
+    model_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("models.id", ondelete="CASCADE"),
+    )
+    name: Mapped[str] = mapped_column(String(100))
+    instruction: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    def to_domain(self) -> Agent:
+        return Agent(
+            id=self.id,
+            user_id=self.user_id,
+            model_id=self.model_id,
+            name=self.name,
+            instruction=self.instruction,
+            created_at=self.created_at,
+            updated_at=self.updated_at,
+        )
+
+    @classmethod
+    def from_domain(cls, entity: Agent) -> AgentModel:
+        return cls(
+            id=entity.id,
+            user_id=entity.user_id,
+            model_id=entity.model_id,
+            name=entity.name,
+            instruction=entity.instruction,
+            created_at=entity.created_at,
+            updated_at=entity.updated_at,
+        )

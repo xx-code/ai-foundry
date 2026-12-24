@@ -6,6 +6,8 @@ from .ai_provider_key import AiProviderKeyModel
 from .model import ModelModel
 from .model_tool import ModelToolModel
 from .user_mcp_server import UserMcpServerModel
+from .agent import AgentModel
+from .agent_tool import AgentToolModel
 
 __all__ = [
     "Base",
@@ -16,4 +18,6 @@ __all__ = [
     "ModelModel",
     "ModelToolModel",
     "UserMcpServerModel",
+    "AgentModel",
+    "AgentToolModel",
 ]

@@ -12,6 +12,7 @@ from app.api.routers import (
     model,
     user,
     user_mcp_server,
+    agent
 )
 
 
@@ -30,6 +31,7 @@ def create_app() -> FastAPI:
     app.include_router(model.router)
     app.include_router(chat.router)
     app.include_router(user_mcp_server.router)
+    app.include_router(agent.router)
     return app
 
 

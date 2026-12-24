@@ -41,7 +41,7 @@ class ChatService:
                 ask.session_id, run.conversation)
 
             return Result.success(ChatModelDto(
-                response=run.answer.content, 
+                response=run.answer.content,
                 session_id=session_id,
                 usage_info=run.answer.usage_metadata,
                 tool_usage=tool_usage or None,
