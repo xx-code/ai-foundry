@@ -1,9 +1,13 @@
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class TokenAdapter(Protocol):
     def create_access_token(self, subject: str) -> str: ...
 
     def verify(self, token: str) -> str:
-        """Retourne le `sub` du token, ou lève UnAuthorizedException."""
+        """Return `sub` du token, or raise UnAuthorizedException."""
+        ...
+
+    def verify_claims(self, token: str) -> dict[str, Any]:
+        """Return token claims , or rise UnAuthorizedException."""
         ...

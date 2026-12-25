@@ -45,6 +45,13 @@ def get_me(user_id: CurrentUserIdDep, service: UserServiceDep) -> UserResponse:
     return UserResponse(id=user.id, email=user.email, user_name=user.user_name)
 
 
+@router.get("/callback", response_model=UserResponse)
+def callback(user_id: CurrentUserIdDep, service: UserServiceDep) -> UserResponse:
+    """Verify Auth0 token and ensure the user exists (auto-provision on first login)."""
+    user = service.fetch_user(user_id).get_or_throw()
+    return UserResponse(id=user.id, email=user.email, user_name=user.user_name)
+
+
 @router.get("/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(_: CurrentUserIdDep) -> None:
     return None

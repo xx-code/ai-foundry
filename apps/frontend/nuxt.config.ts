@@ -16,7 +16,14 @@ export default defineNuxtConfig({
   },
   runtimeConfig: {
     public: {
-      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:8000' 
+      apiBase: process.env.NUXT_PUBLIC_API_BASE || 'http://localhost:8000',
+      authority: process.env.NUXT_PUBLIC_AUTHORITY || '',
+      clientId: process.env.NUXT_PUBLIC_CLIENT_ID || '',
+      audience: process.env.NUXT_PUBLIC_AUDIENCE || '',
+      redirectUri: process.env.NUXT_PUBLIC_REDIRECT_URI || '',
+      postLogoutRedirectUri: process.env.NUXT_PUBLIC_POST_LOGOUT_REDIRECT_URI || '',
+      oidcScope: 'openid profile email offline_access',
+      isLocalAuth: process.env.NUXT_PUBLIC_IS_LOCAL_AUTH || 'false'
     }
   }
 })

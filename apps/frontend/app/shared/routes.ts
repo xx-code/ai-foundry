@@ -15,6 +15,13 @@ export const API_ROUTES = {
             method: 'POST',
             session: 'create',
             public: true
+        },    
+        CALLBACK: {
+            serverPath: "/api/auth/callback",
+            apiPath: "/auth/callback",
+            method: "POST",
+            public: true,
+            session: 'create-oidc'
         },
         LOGOUT: {
             serverPath: '/api/auth/logout',

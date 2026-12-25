@@ -1,4 +1,5 @@
 import uuid
+from typing import Any
 
 from app.application.adapters.audit_logger import AuditLogger
 from app.domain.entities.audit import Audit
@@ -126,6 +127,92 @@ class UserService:
                     "password": password
                 }
             ))
+            return Result.fail(e)
+
+    @staticmethod
+    def _claim_as_str(claims: dict[str, Any], key: str) -> str | None:
+        value = claims.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
+
+    @classmethod
+    def _first_claim(cls, claims: dict[str, Any], *keys: str) -> str | None:
+        for key in keys:
+            value = cls._claim_as_str(claims, key)
+            if value:
+                return value
+        return None
+
+    @staticmethod
+    def _synthetic_email(external_id: str) -> str:
+        safe = "".join(ch if ch.isalnum() else "-" for ch in external_id).strip("-").lower()
+        safe = safe[:60] or "user"
+        return f"{safe}@external.local"
+
+    def _ensure_unique_username(self, base: str) -> str:
+        candidate = base.strip() or "user"
+        candidate = candidate[:30]
+        if self._user_repo.get_by_email_or_user_name(candidate) is None:
+            return candidate
+        suffix = uuid.uuid4().hex[:6]
+        trimmed = candidate[: max(1, 30 - len(suffix) - 1)]
+        return f"{trimmed}-{suffix}"
+
+    def _ensure_unique_email(self, email: str, external_id: str) -> str:
+        if self._user_repo.get_by_email_or_user_name(email) is None:
+            return email
+        return self._synthetic_email(f"{external_id}-{uuid.uuid4().hex[:6]}")
+
+    def get_or_create_from_auth0_claims(self, claims: dict[str, Any]) -> Result[GetUserDto]:
+        try:
+            external_id = self._first_claim(claims, "sub")
+            if not external_id:
+                raise UnAuthorizedException("INVALID_TOKEN", "Token invalide ou expiré")
+
+            existing = self._user_repo.get_by_external_id(external_id)
+            if existing is not None:
+                return Result.success(
+                    GetUserDto(id=str(existing.id), email=existing.email, user_name=existing.user_name)
+                )
+
+            username = self._first_claim(
+                claims,
+                "preferred_username",
+                "username",
+                "nickname",
+                "name",
+                "agni-api/name",
+                "ai-foundry-api/name",
+            ) or "user"
+            email = self._first_claim(
+                claims,
+                "ai-foundry-api/email", "agni-api/email", "email") or self._synthetic_email(external_id)
+
+            username = self._ensure_unique_username(username)
+            email = self._ensure_unique_email(email, external_id)
+
+            new_user = User(
+                email=email,
+                user_name=username,
+                external_id=external_id,
+            )
+            self._user_repo.create(new_user)
+
+            self._audit_logger.log(Audit(
+                action=AuditAction.CREATE,
+                entity_type="User",
+                entity_id=str(new_user.id),
+                changes={"source": "auth0", "external_id": external_id},
+            ))
+
+            self._uow.commit()
+
+            return Result.success(
+                GetUserDto(id=str(new_user.id), email=new_user.email, user_name=new_user.user_name)
+            )
+        except Exception as e:
+            self._uow.rollback()
             return Result.fail(e)
 
     def fetch_user(self, id: str) -> Result[GetUserDto]:

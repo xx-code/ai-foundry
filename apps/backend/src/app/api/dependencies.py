@@ -1,3 +1,4 @@
+import logging
 from functools import lru_cache
 from typing import Annotated, Iterator
 
@@ -7,6 +8,7 @@ from app.application.adapters.mcp_client_tool import McpClientTool
 from app.application.services.ai_tool import AiToolService
 from app.infra.adapters.ai_code_interpretor_tool import CapsuleAiCodeInterpretor
 from app.infra.adapters.ai_web_tool import DiffBotAiWebTool
+from app.infra.adapters.auth0_jwt_token_adapter import Auth0JwtTokenService
 from cachetools import TTLCache
 
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
@@ -70,6 +72,8 @@ from app.infra.tools.mcp import SystemMcpClientTool
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
+logger = logging.getLogger("depensediece")
+
 
 # --- Singletons (one per process): engine/pool and stateless hasher -----------
 @lru_cache
@@ -86,7 +90,10 @@ def get_password_hasher() -> ScryptPasswordHasher:
 @lru_cache
 def get_token_adapter() -> TokenAdapter:
     s = get_settings()
-    return JwtTokenService(s.jwt_secret, s.jwt_algorithm, s.jwt_expire_minutes)
+    if s.is_local_auth:
+        return JwtTokenService(s.jwt_secret, s.jwt_algorithm, s.jwt_expire_minutes)
+
+    return Auth0JwtTokenService(s.auth_authority, s.auth_audience)
 
 
 @lru_cache
@@ -193,13 +200,6 @@ def get_uow(session: SessionDep) -> UnitOfWork:
     return SqlAlchemyUnitOfWork(session)
 
 
-def get_current_user_id(
-    token: Annotated[str, Depends(oauth2_scheme)],
-    tokens: TokenAdapterDep
-) -> str:
-    return tokens.verify(token)
-
-
 def get_audit_logger(audit_repo: Annotated[Repository[Audit], Depends(get_audit_logger_repository)]) -> AuditLogger:
     return AuditLoggerAdapter(audit_repo)
 
@@ -209,7 +209,6 @@ def get_chat_temporal_session_cache(session: ChatSessionDep) -> ChatTemporalSess
 
 
 AuditLoggerDep = Annotated[AuditLogger, Depends(get_audit_logger)]
-CurrentUserIdDep = Annotated[str, Depends(get_current_user_id)]
 
 
 def get_user_service(
@@ -350,3 +349,19 @@ AiProviderKeyServiceDep = Annotated[AiProviderKeyService, Depends(
 ModelServiceDep = Annotated[ModelService, Depends(get_model_service)]
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
 AgentServiceDep = Annotated[AgentService, Depends(get_agent_service)]
+
+
+def get_current_user_id(
+    token: Annotated[str, Depends(oauth2_scheme)],
+    tokens: TokenAdapterDep,
+    user_service: UserServiceDep,
+) -> str:
+    s = get_settings()
+    if s.is_local_auth:
+        return tokens.verify(token)
+
+    claims = tokens.verify_claims(token)
+    return user_service.get_or_create_from_auth0_claims(claims).get_or_throw().id
+
+
+CurrentUserIdDep = Annotated[str, Depends(get_current_user_id)]

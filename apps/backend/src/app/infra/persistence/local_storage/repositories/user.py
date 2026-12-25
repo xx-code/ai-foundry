@@ -10,3 +10,9 @@ class LocalUserRepository(LocalStorageRepository[User], UserRepository):
             if email_or_username in (user.email, user.user_name):
                 return user
         return None
+
+    def get_by_external_id(self, external_id: str) -> User | None:
+        for user in self._db.values():
+            if user.external_id == external_id:
+                return user
+        return None
