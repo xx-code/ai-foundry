@@ -1,4 +1,4 @@
-FROM node:25-alpine3.23 as build
+FROM node:24-alpine3.23 AS build
 
 RUN apk add --no-cache libc6-compat
 
@@ -26,11 +26,11 @@ ENV NUXT_PUBLIC_IS_LOCAL_AUTH=$NUXT_PUBLIC_IS_LOCAL_AUTH
 
 
 COPY apps/frontend/package.json apps/frontend/yarn.lock ./ 
-RUN yarn install
+RUN yarn install --frozen-lockfile
 COPY apps/frontend/ .
 RUN yarn build
 
-FROM node:25-alpine3.23
+FROM node:24-alpine3.23
 RUN apk add --no-cache libc6-compat
 
 WORKDIR /app

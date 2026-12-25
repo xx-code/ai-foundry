@@ -102,7 +102,7 @@ jobs:
           cd homelab
           git config user.name "ci-bot"
           git config user.email "ci-bot@users.noreply.github.com"
-          manifest="k8s/apps/ai-foundry/kustomization.yaml"
+          manifest="k8s/apps/ai-foundry/overlays/prod/kustomization.yaml"
           tag_count=$(grep -cE '^[[:space:]]*newTag:' "$manifest" || true)
           if [ "$tag_count" -ne 2 ]; then
             echo "Expected two image tags in $manifest, found $tag_count" >&2
