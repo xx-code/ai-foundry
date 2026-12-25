@@ -20,6 +20,13 @@ class AddAgentToolDto:
 
 
 @dataclass
+class AddAgentPlaybookDto:
+    agent_id: UUID
+    user_id: UUID
+    playbook_id: UUID
+
+
+@dataclass
 class UpdateAgentDto:
     user_id: str
     agent_id: str

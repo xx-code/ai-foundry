@@ -82,9 +82,6 @@ export class ApiLinkBuilder<TResponse = any, TMapped = TResponse> {
 
     public async execute(): Promise<TMapped> {
         const options = this.buildOptions()
-        
-        // $fetch (ofetch) détecte automatiquement une instance FormData et définit 
-        // le Content-Type approprie (multipart/form-data) avec le bon boundary.
         const res = await $fetch<TResponse>(options.url, {
             method: options.method,
             body: options.body,

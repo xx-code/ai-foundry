@@ -4,7 +4,10 @@ import type { UserMcpServer } from '~/types/ui/userMcpServer'
 
 const props = defineProps<{
     mcp?: UserMcpServer
-    onClose?: (doRefresh: boolean) => void
+}>()
+
+const emit = defineEmits<{
+    (e: 'close', doRefresh: boolean): void
 }>()
 
 const form = ref({
@@ -21,7 +24,7 @@ async function onSubmit() {
             .params({ mcp_id: props.mcp.id })
             .body({ api_key: form.value.api_key })
             .execute()
-        props.onClose?.(true)
+        emit("close", true)
     } catch (e) {
         // ignore
     } finally {
@@ -30,7 +33,7 @@ async function onSubmit() {
 }
 
 function onCancel() {
-    props.onClose?.(false)
+    emit("close", false)
 }
 </script>
 

@@ -16,11 +16,11 @@ export const API_ROUTES = {
             session: 'create',
             public: true
         },
-        LOGOUT: { 
-            serverPath: '/api/auth/logout', 
-            apiPath: '/auth/logout', 
-            method: 'POST', 
-            session: 'destroy', 
+        LOGOUT: {
+            serverPath: '/api/auth/logout',
+            apiPath: '/auth/logout',
+            method: 'GET',
+            session: 'destroy',
         },
         CURRENT_USER: {
             serverPath: '/api/auth/me',
@@ -36,8 +36,8 @@ export const API_ROUTES = {
     },
     USER: {
         GET_USER: {
-            serverPath: '/api/users',
-            apiPath: '/users',
+            serverPath: '/api/users/:user_id',
+            apiPath: '/users/:user_id',
             method: 'GET'
         },
         ADD_API_KEY: {
@@ -54,12 +54,7 @@ export const API_ROUTES = {
     AI_PROVIDER_KEYS: {
         LIST: {
             serverPath: '/api/ai-provider-keys',
-            apiPath: '/ai-provider-keys',
-            method: 'GET'
-        },
-        GET: {
-            serverPath: '/api/ai-provider-keys/:id',
-            apiPath: '/ai-provider-keys/:id',
+            apiPath: '/ai-provider-keys/',
             method: 'GET'
         },
         ADD: {
@@ -67,10 +62,10 @@ export const API_ROUTES = {
             apiPath: '/ai-provider-keys/add-key',
             method: 'POST'
         },
-        CREATE: {
-            serverPath: '/api/ai-provider-keys',
-            apiPath: '/ai-provider-keys',
-            method: 'POST'
+        GET: {
+            serverPath: '/api/ai-provider-keys/:id',
+            apiPath: '/ai-provider-keys/:id',
+            method: 'GET'
         },
         UPDATE: {
             serverPath: '/api/ai-provider-keys/:id',
@@ -84,14 +79,14 @@ export const API_ROUTES = {
         }
     },
     MODEL: {
-        PROVIDERS: {
-            serverPath: '/api/models/providers',
-            apiPath: '/models/providers',
+        PROVIDER_MODELS: {
+            serverPath: '/api/models/providers/:provider_id',
+            apiPath: '/models/providers/:provider_id',
             method: 'GET'
         },
         GET_ALL_MODELS: {
             serverPath: '/api/models',
-            apiPath: '/models',
+            apiPath: '/models/',
             method: 'GET'
         },
         GET_MODEL: {
@@ -101,7 +96,7 @@ export const API_ROUTES = {
         },
         DEPLOY_MODEL: {
             serverPath: '/api/models',
-            apiPath: '/models',
+            apiPath: '/models/',
             method: 'POST'
         },
         UPDATE_MODEL: {
@@ -120,20 +115,20 @@ export const API_ROUTES = {
             method: 'PUT'
         },
         REMOVE_MODEL_TOOL: {
-            serverPath: '/api/models/:id/model/:tool_id',
-            apiPath: '/models/:id/model/:tool_id',
+            serverPath: '/api/models/:id/model/:model_tool_id',
+            apiPath: '/models/:id/model/:model_tool_id',
             method: 'DELETE'
         }
     },
     MODEL_CHAT: {
         CHAT_ASK: {
-            serverPath: '/api/models/chat',
-            apiPath: '/models/chat',
+            serverPath: '/api/models/:id/chat',
+            apiPath: '/models/:id/chat',
             method: 'POST'
         },
         STREAM_CHAT_ASK: {
-            serverPath: '/api/models/stream-chat',
-            apiPath: '/models/stream-chat',
+            serverPath: '/api/models/:id/stream-chat',
+            apiPath: '/models/:id/stream-chat',
             method: 'POST'
         }
     },
@@ -144,8 +139,8 @@ export const API_ROUTES = {
             method: 'GET'
         },
         GET_MCP: {
-            serverPath: '/api/user-mcp-servers/:id',
-            apiPath: '/user-mcp-servers/:id',
+            serverPath: '/api/user-mcp-servers/:mcp_id',
+            apiPath: '/user-mcp-servers/:mcp_id',
             method: 'GET'
         },
         GET_MCPS: {
@@ -159,13 +154,102 @@ export const API_ROUTES = {
             method: 'POST'
         },
         PUT_MCP: {
-            serverPath: '/api/user-mcp-servers/:id',
-            apiPath: '/user-mcp-servers/:id',
+            serverPath: '/api/user-mcp-servers/:mcp_id',
+            apiPath: '/user-mcp-servers/:mcp_id',
             method: 'PUT'
         },
         DELETE_MCP: {
-            serverPath: '/api/user-mcp-servers/:id',
-            apiPath: '/user-mcp-servers/:id',
+            serverPath: '/api/user-mcp-servers/:mcp_id',
+            apiPath: '/user-mcp-servers/:mcp_id',
+            method: 'DELETE'
+        }
+    },
+    AGENT: {
+        LIST: {
+            serverPath: '/api/agents',
+            apiPath: '/agents/',
+            method: 'GET'
+        },
+        CREATE: {
+            serverPath: '/api/agents',
+            apiPath: '/agents/',
+            method: 'POST'
+        },
+        GET: {
+            serverPath: '/api/agents/:id',
+            apiPath: '/agents/:id',
+            method: 'GET'
+        },
+        UPDATE: {
+            serverPath: '/api/agents/:id',
+            apiPath: '/agents/:id',
+            method: 'PUT'
+        },
+        DELETE: {
+            serverPath: '/api/agents/:id',
+            apiPath: '/agents/:id',
+            method: 'DELETE'
+        },
+        ADD_TOOL: {
+            serverPath: '/api/agents/:id/tool',
+            apiPath: '/agents/:id/tool',
+            method: 'PUT'
+        },
+        REMOVE_TOOL: {
+            serverPath: '/api/agents/:id/tool/:tool_id',
+            apiPath: '/agents/:id/tool/:tool_id',
+            method: 'DELETE'
+        },
+        PLAYBOOKS: {
+            serverPath: '/api/agents/:id/playbooks',
+            apiPath: '/agents/:id/playbooks',
+            method: 'GET'
+        },
+        ATTACH_PLAYBOOK: {
+            serverPath: '/api/agents/:id/playbook/:playbook_id',
+            apiPath: '/agents/:id/playbook/:playbook_id',
+            method: 'PUT'
+        },
+        DETACH_PLAYBOOK: {
+            serverPath: '/api/agents/:id/playbook/:playbook_id',
+            apiPath: '/agents/:id/playbook/:playbook_id',
+            method: 'DELETE'
+        },
+        RUN: {
+            serverPath: '/api/agents/:id/run',
+            apiPath: '/agents/:id/run',
+            method: 'POST'
+        },
+        STREAM_RUN: {
+            serverPath: '/api/agents/:id/stream-run',
+            apiPath: '/agents/:id/stream-run',
+            method: 'POST'
+        }
+    },
+    PLAYBOOK: {
+        LIST: {
+            serverPath: '/api/playbooks',
+            apiPath: '/playbooks/',
+            method: 'GET'
+        },
+        CREATE: {
+            serverPath: '/api/playbooks',
+            apiPath: '/playbooks/',
+            method: 'POST'
+        },
+        GET: {
+            serverPath: '/api/playbooks/:id',
+            apiPath: '/playbooks/:id',
+            method: 'GET'
+        },
+        UPDATE: {
+            serverPath: '/api/playbooks/:id',
+            apiPath: '/playbooks/:id',
+            method: 'PUT'
+        },
+        DELETE: {
+            serverPath: '/api/playbooks/:id',
+            apiPath: '/playbooks/:id',
             method: 'DELETE'
         }
     }

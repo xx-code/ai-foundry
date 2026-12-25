@@ -12,6 +12,7 @@ from cachetools import TTLCache
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
 from app.application.services.chat import ChatService
 from app.application.services.agent import AgentService
+from app.application.services.playbook import PlaybookService
 from app.domain.repositories.model_repository import ModelRepository
 from app.infra.adapters.chat_temporal_session import ChatTemporalSessionTTLCache
 from app.infra.persistence.sqlalchemy.repositories.model import SqlAlchemyModelRepository
@@ -20,6 +21,8 @@ from app.infra.persistence.sqlalchemy.repositories.model_tool import (
 )
 from app.infra.persistence.sqlalchemy.repositories.agent import SqlAlchemyAgentRepository
 from app.infra.persistence.sqlalchemy.repositories.agent_tool import SqlAlchemyAgentToolRepository
+from app.infra.persistence.sqlalchemy.repositories.agent_playbook import SqlAlchemyAgentPlaybookRepository
+from app.infra.persistence.sqlalchemy.repositories.playbook import SqlAlchemyPlaybookRepository
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import create_engine
@@ -37,8 +40,10 @@ from app.application.services.user_mcp_tool import UserMcpToolServerService
 from app.domain.entities.ai_provider_key import AiProviderKey
 from app.domain.entities.audit import Audit
 from app.domain.entities.agent import Agent
+from app.domain.entities.agent_playbook import AgenPlaybook
 from app.domain.entities.agent_tool import AgentTool
 from app.domain.entities.model_tool import ModelTool
+from app.domain.entities.playbook import Playbook
 from app.domain.entities.user_mcp_server import UserMcpServer
 from app.domain.repositories.repository import Repository
 from app.domain.repositories.unit_of_work import UnitOfWork
@@ -176,6 +181,14 @@ def get_agent_tool_repository(session: SessionDep) -> Repository[AgentTool]:
     return SqlAlchemyAgentToolRepository(session)
 
 
+def get_playbook_repository(session: SessionDep) -> Repository[Playbook]:
+    return SqlAlchemyPlaybookRepository(session)
+
+
+def get_agent_playbook_repository(session: SessionDep) -> Repository[AgenPlaybook]:
+    return SqlAlchemyAgentPlaybookRepository(session)
+
+
 def get_uow(session: SessionDep) -> UnitOfWork:
     return SqlAlchemyUnitOfWork(session)
 
@@ -290,11 +303,21 @@ def get_chat_service(
     )
 
 
+def get_playbook_service(
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
+    playbook_repo: Annotated[Repository[Playbook], Depends(get_playbook_repository)],
+    uow: Annotated[UnitOfWork, Depends(get_uow)],
+) -> PlaybookService:
+    return PlaybookService(user_repo=user_repo, playbook_repo=playbook_repo, uow=uow)
+
+
 def get_agent_service(
     user_repo: Annotated[UserRepository, Depends(get_user_repository)],
     agent_repo: Annotated[Repository[Agent], Depends(get_agent_repository)],
     agent_tool_repo: Annotated[Repository[AgentTool], Depends(get_agent_tool_repository)],
     model_repo: Annotated[ModelRepository, Depends(get_model_repository)],
+    playbook_repo: Annotated[Repository[Playbook], Depends(get_playbook_repository)],
+    agent_playbook_repo: Annotated[Repository[AgenPlaybook], Depends(get_agent_playbook_repository)],
     user_mcp_service: Annotated[UserMcpToolServerService, Depends(get_user_mcp_tool_service)],
     mcp_client_tools: McpClientToolDep,
     ai_tool_service: Annotated[AiToolService, Depends(get_ai_tool_service)],
@@ -307,6 +330,8 @@ def get_agent_service(
         agent_repo=agent_repo,
         agent_tool_repo=agent_tool_repo,
         model_repo=model_repo,
+        playbook_repo=playbook_repo,
+        agent_playbook_repo=agent_playbook_repo,
         user_mcp_service=user_mcp_service,
         mcp_client_tools=mcp_client_tools,
         ai_tool_service=ai_tool_service,
@@ -317,6 +342,7 @@ def get_agent_service(
 
 
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
+PlaybookServiceDep = Annotated[PlaybookService, Depends(get_playbook_service)]
 UserMcpServerServiceDep = Annotated[UserMcpToolServerService, Depends(
     get_user_mcp_tool_service)]
 AiProviderKeyServiceDep = Annotated[AiProviderKeyService, Depends(

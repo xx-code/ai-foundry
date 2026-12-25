@@ -10,14 +10,17 @@ from app.api.routers import (
     auth,
     chat,
     model,
+    playbook,
     user,
     user_mcp_server,
     agent
 )
+from app.infra.logging import configure_logging
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    configure_logging()
     yield
     get_database().dispose()  # closes the connection pool on shutdown
 
@@ -32,6 +35,7 @@ def create_app() -> FastAPI:
     app.include_router(chat.router)
     app.include_router(user_mcp_server.router)
     app.include_router(agent.router)
+    app.include_router(playbook.router)
     return app
 
 

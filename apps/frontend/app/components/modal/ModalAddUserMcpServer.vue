@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { API_ROUTES } from '~/shared/routes'
 import type { AddUserMcpServerRequest } from '~/types/api/userMcpServer'
-import { McpClientApp, McpClientAuthType } from '~/shared/constants/mcpClient'
+import { McpClientApp } from '~/shared/constants/mcpClient'
 
-const props = defineProps<{
-    onClose?: (doRefresh: boolean) => void
+const emit = defineEmits<{
+    (e: 'close', doRefresh: boolean): void
 }>()
 
 const form = ref<AddUserMcpServerRequest>({
@@ -15,8 +15,8 @@ const form = ref<AddUserMcpServerRequest>({
 const loading = ref(false)
 
 const apps = [
-    { label: 'DEMO_APP', value: McpClientApp.DEMO_APP },
-    { label: 'AGNI_APP', value: McpClientApp.AGNI_APP }
+    { label: 'DEMO_APP', value: McpClientApp.DEMO_APP.toString() },
+    { label: 'AGNI_APP', value: McpClientApp.AGNI_APP.toString() }
 ]
 
 async function onSubmit() {
@@ -25,7 +25,7 @@ async function onSubmit() {
         await ApiLinkBuilder.route(API_ROUTES.USER_MCP_SERVER.ADD_MCP)
             .body(form.value)
             .execute()
-        props.onClose?.(true)
+        emit("close", true)
     } catch (e) {
         // ignore
     } finally {
@@ -34,7 +34,7 @@ async function onSubmit() {
 }
 
 function onCancel() {
-    props.onClose?.(false)
+    emit("close", false)
 }
 </script>
 

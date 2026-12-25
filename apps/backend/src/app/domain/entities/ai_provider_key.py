@@ -39,6 +39,16 @@ class AiProviderKey(Entity):
     def provider(self) -> AiProvider:
         return self._provider
 
+    def set_provider(self, provider: AiProvider):
+        if self._provider != provider:
+            self._provider = provider
+            self._mark_changed()
+
     @property
     def api_key(self) -> str:
         return self._api_key
+
+    def set_api_key(self, api_key: str):
+        if self._api_key != api_key:
+            self._api_key = api_key
+            self._mark_changed()

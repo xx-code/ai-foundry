@@ -1,11 +1,12 @@
 import logging
 from collections.abc import Iterator
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
 from app.application.services.ai_provider_key import AiProviderKeyService
 from app.application.services.ai_tool import AiToolService
 from app.application.services.dto.ai_tool import ToolSelectionDto
+from app.domain.entities.playbook import Playbook
 from app.domain.enums.model_reasoning import ModelReasoning
 from langchain.chat_models import init_chat_model
 from langchain.agents import create_agent
@@ -13,24 +14,38 @@ from langchain.messages import AIMessageChunk, AIMessage, SystemMessage
 from langchain.agents.middleware import ToolRetryMiddleware, ModelRetryMiddleware
 
 from app.application.adapters.mcp_client_tool import McpClientTool
-from app.application.services.dto.agent import AddAgentToolDto, AgentDto, AskAgentDto, CreateAgentDto, UpdateAgentDto
+from app.application.services.dto.agent import (
+    AddAgentPlaybookDto,
+    AddAgentToolDto,
+    AgentDto,
+    AskAgentDto,
+    CreateAgentDto,
+    UpdateAgentDto,
+)
 from app.application.services.dto.base import CreatedDto, ListDto, Result
 from app.application.services.dto.chat import ChatModelDto
+from app.application.services.dto.playbook import AgentPlaybookDto, PlaybookDto
 from app.application.services.user_mcp_tool import UserMcpToolServerService
 from app.domain.entities.agent import Agent
+from app.domain.entities.agent_playbook import AgenPlaybook
 from app.domain.entities.agent_tool import AgentTool
 from app.domain.entities.model import Model
 from app.domain.entities.user import User
 from app.domain.enums.ai_tool import AiToolType
-from app.domain.exception import ForbiddenException, NotFoundException
+from app.domain.exception import ForbiddenException, NotFoundException, AlreadyExistException
 from app.domain.queries.comparator import Comparator
 from app.domain.queries.condition import Condition
 from app.domain.queries.query import Query
 from app.domain.repositories.repository import Repository
 from app.domain.repositories.unit_of_work import UnitOfWork
+from app.application.services.agent_middleware import (
+    LoggingMiddleware,
+    PlaybookMiddleware,
+    clear_run_context,
+    set_run_context,
+)
 
-logger = logging.getLogger(__name__)
-
+trace_logger = logging.getLogger("app.agent.logging")
 ROLE_MAP = {"human": "user", "ai": "assistant", "system": "system", "tool": "tool"}
 
 
@@ -41,6 +56,8 @@ class AgentService:
             agent_repo: Repository[Agent],
             agent_tool_repo: Repository[AgentTool],
             model_repo: Repository[Model],
+            playbook_repo: Repository[Playbook],
+            agent_playbook_repo: Repository[AgenPlaybook],
             user_mcp_service: UserMcpToolServerService,
             mcp_client_tools: McpClientTool,
             ai_tool_service: AiToolService,
@@ -56,15 +73,27 @@ class AgentService:
         self._ai_tool_service = ai_tool_service
         self._chat_session = chat_session
         self._ai_provider_key_service = ai_provider_key_service
+        self._playbook_repo = playbook_repo
+        self._agent_playbook_repo = agent_playbook_repo
         self._uow = uow
 
-    def get_agent(self, agent_id: str) -> Result[AgentDto]:
+    def _get_owned_agent(self, agent_id: UUID, user_id: UUID) -> Agent:
+        agent = self._agent_repo.get(agent_id)
+        if agent is None:
+            raise NotFoundException("AGENT_NOT_FOUND", "agent est introuvable")
+        if agent.user_id != user_id:
+            raise ForbiddenException("AGENT_USER_FORBIDDEN")
+        return agent
+
+    def get_agent(self, agent_id: str, user_id: str | None = None) -> Result[AgentDto]:
         try:
             agent = self._agent_repo.get(UUID(agent_id))
 
             if agent is None:
                 raise NotFoundException(
                     "AGENT_NOT_FOUND", "agent est introuvable")
+            if user_id is not None and agent.user_id != UUID(user_id):
+                raise ForbiddenException("AGENT_USER_FORBIDDEN")
 
             model = self._model_repo.get(agent.model_id)
             if model is None:
@@ -158,6 +187,8 @@ class AgentService:
             if agent is None:
                 raise NotFoundException(
                     "AGENT_NOT_FOUND", "l'agent est introuvable")
+            if agent.user_id != user_id:
+                raise ForbiddenException("AGENT_USER_FORBIDDEN")
 
             if input.name is not None:
                 agent.set_name(input.name)
@@ -210,12 +241,24 @@ class AgentService:
             if UUID(input.user_id) != agent.user_id:
                 raise ForbiddenException("MODEL_USER_FORBIDDEN")
 
+            isSysTool = input.type == AiToolType.CODE_INTERPRETOR or input.type == AiToolType.WEB_SEARCH
+
+            query = Query(
+                conditions=(
+                    Condition("agent_id", Comparator.EQUAL, agent_id),
+                    Condition("tool_id", Comparator.EQUAL, input.type.value if isSysTool else input.tool_id),
+                )
+            )
+            agent_tools = self._agent_tool_repo.get_all(query)
+            if len(agent_tools.items) > 0:
+                raise AlreadyExistException("AGENT_TOOL_ALREADY_ADDED", "l'outils est deja ajoute")
+
             tool = AgentTool(
                 agent_id=agent_id,
                 tool_id="",
                 tool_type=AiToolType.WEB_SEARCH
             )
-            if input.type == AiToolType.CODE_INTERPRETOR or input.type == AiToolType.WEB_SEARCH:
+            if isSysTool:
                 tool = AgentTool(
                     agent_id=tool.agent_id,
                     tool_id=input.type.value,
@@ -223,7 +266,7 @@ class AgentService:
                 )
             else:
                 mcp_server = self._user_mcp_service.get_user_mcp_server(
-                    input.tool_id).get_or_throw()
+                    input.tool_id, input.user_id).get_or_throw()
                 tool = AgentTool(
                     agent_id=tool.agent_id,
                     tool_id=str(mcp_server.id),
@@ -268,7 +311,102 @@ class AgentService:
         except Exception as e:
             return Result.fail(e)
 
+    def add_playbook(self, input: AddAgentPlaybookDto) -> Result[None]:
+        try:
+            self._get_owned_agent(input.agent_id, input.user_id)
+
+            playbook = self._playbook_repo.get(input.playbook_id)
+            if playbook is None:
+                raise NotFoundException("PLAYBOOK_NOT_FOUND", "le playbook est introuvable")
+            if playbook.user_id != input.user_id:
+                raise ForbiddenException("PLAYBOOK_USER_FORBIDDEN")
+
+            query = Query(
+                conditions=(
+                    Condition(field="agent_id", operator=Comparator.EQUAL, value=input.agent_id),
+                    Condition(field="playbook_id", operator=Comparator.EQUAL, value=input.playbook_id),
+                )
+            )
+            if self._agent_playbook_repo.exists(query):
+                raise AlreadyExistException(
+                    "AGENT_PLAYBOOK_ALREADY_ADDED", "le playbook est deja attache a l'agent")
+
+            link = AgenPlaybook(agent_id=input.agent_id, playbook_id=input.playbook_id)
+            self._agent_playbook_repo.create(link)
+            self._uow.commit()
+
+            trace_logger.info(
+                "agent.playbook.added",
+                extra={
+                    "event": "agent.playbook.added",
+                    "agent_id": str(input.agent_id),
+                    "playbook_id": str(input.playbook_id),
+                    "agent_playbook_id": str(link.id),
+                },
+            )
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def remove_playbook(self, user_id: UUID, agent_playbook_id: UUID) -> Result[None]:
+        try:
+            link = self._agent_playbook_repo.get(agent_playbook_id)
+            if link is None:
+                raise NotFoundException("AGENT_PLAYBOOK_NOT_FOUND", "le lien agent/playbook est introuvable")
+
+            self._get_owned_agent(link.agent_id, user_id)
+
+            self._agent_playbook_repo.delete(str(link.id))
+            self._uow.commit()
+
+            trace_logger.info(
+                "agent.playbook.removed",
+                extra={
+                    "event": "agent.playbook.removed",
+                    "agent_id": str(link.agent_id),
+                    "playbook_id": str(link.playbook_id),
+                    "agent_playbook_id": str(link.id),
+                },
+            )
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def get_agent_playbooks(self, agent_id: UUID, user_id: UUID) -> Result[ListDto[AgentPlaybookDto]]:
+        try:
+            self._get_owned_agent(agent_id, user_id)
+
+            query = Query(
+                conditions=(
+                    Condition(field="agent_id", operator=Comparator.EQUAL, value=agent_id),
+                )
+            )
+            links = self._agent_playbook_repo.get_all(query).items
+            playbooks = {
+                str(p.id): PlaybookDto.from_model(p)
+                for p in self._playbook_repo.get_many_by_ids([str(link.playbook_id) for link in links])
+            }
+
+            items = [
+                AgentPlaybookDto(
+                    id=str(link.id),
+                    agent_id=str(link.agent_id),
+                    playbook=playbooks[str(link.playbook_id)],
+                )
+                for link in links
+                if str(link.playbook_id) in playbooks
+            ]
+            return Result.success(ListDto(items=items, total=len(items)))
+        except Exception as e:
+            return Result.fail(e)
+
     def _prepare_agent(self, ask: AskAgentDto):
+        run_context = {
+            "agent_id": str(ask.agent_id),
+            "session_id": ask.session_id,
+            "run_id": str(uuid4()),
+        }
+        set_run_context(**run_context)
         history = self._chat_session.get_conversation_session(ask.session_id)
         agent_info = self.get_agent(str(ask.agent_id)).get_or_throw()
         provider_key = self._ai_provider_key_service.get_api_key(
@@ -304,6 +442,12 @@ class AgentService:
                     backoff_factor=2.0,
                     initial_delay=1.0
                 ),
+                LoggingMiddleware(),
+                PlaybookMiddleware(
+                    agent_id=ask.agent_id,
+                    playbook_repo=self._playbook_repo,
+                    agent_playbook_repo=self._agent_playbook_repo,
+                )
             ]
         )
 
@@ -317,7 +461,7 @@ class AgentService:
             "messages": [{"role": ROLE_MAP.get(msg.type, msg.type), "content": msg.content} for msg in history]
         }
 
-        return agent, history, payload
+        return agent, history, payload, run_context
 
     @staticmethod
     def _extract_text(content) -> str:
@@ -333,9 +477,9 @@ class AgentService:
 
     def run_agent(self, ask: AskAgentDto) -> Result[ChatModelDto]:
         try:
-            agent, history, payload = self._prepare_agent(ask)
+            agent, history, payload, run_context = self._prepare_agent(ask)
 
-            result = agent.invoke(payload)    # type: ignore
+            result = agent.invoke(payload, context=run_context)  # type: ignore
 
             last_ai = next((m for m in reversed(result.get("messages", [])) if isinstance(m, AIMessage)), None)
             content = last_ai.content if last_ai else ""
@@ -351,40 +495,74 @@ class AgentService:
                 tool_usage=[]
             ))
         except Exception as e:
+            trace_logger.exception(
+                "agent.run.failed",
+                extra={
+                    "event": "agent.run.failed",
+                    "agent_id": str(ask.agent_id),
+                    "session_id": ask.session_id,
+                    "error_type": type(e).__name__,
+                },
+            )
             return Result.fail(e)
+        finally:
+            clear_run_context()
 
     def run_agent_stream(self, ask: AskAgentDto) -> Iterator[ChatModelDto]:
-        agent, history, payload = self._prepare_agent(ask)
+        agent, history, payload, run_context = self._prepare_agent(ask)
         full_text_parts: list[str] = []
         usage = None
 
-        for chunk, _metadata in agent.stream(payload, stream_mode="messages"):  # type: ignore
-            # Ignorer chunk of tools
-            if not isinstance(chunk, (AIMessageChunk, AIMessage)):
-                logger.info(f"Call tool: {chunk}")
-                continue
+        try:
+            for chunk, _metadata in agent.stream(payload, stream_mode="messages", context=run_context):  # type: ignore
+                # Ignorer chunk of tools
+                if not isinstance(chunk, (AIMessageChunk, AIMessage)):
+                    trace_logger.debug(
+                        "agent.tool.message",
+                        extra={
+                            "event": "agent.tool.message",
+                            "agent_id": run_context["agent_id"],
+                            "session_id": run_context["session_id"],
+                            "run_id": run_context["run_id"],
+                            "chunk_type": type(chunk).__name__,
+                        },
+                    )
+                    continue
 
-            chunk_text = self._extract_text(chunk.content)
-            if chunk_text:
-                full_text_parts.append(chunk_text)
+                chunk_text = self._extract_text(chunk.content)
+                if chunk_text:
+                    full_text_parts.append(chunk_text)
+                    yield ChatModelDto(
+                        response=chunk_text,
+                        session_id=ask.session_id,
+                        usage_info=None,
+                        tool_usage=[]
+                    )
+
+                if getattr(chunk, "usage_metadata", None):
+                    usage = chunk.usage_metadata
+
+            full_content = "".join(full_text_parts)
+            history.append(AIMessage(content=full_content))
+            session_id = self._chat_session.save_session(ask.session_id, history)
+
+            if usage:
                 yield ChatModelDto(
-                    response=chunk_text,
-                    session_id=ask.session_id,
-                    usage_info=None,
+                    response="",
+                    session_id=session_id,
+                    usage_info=usage,
                     tool_usage=[]
                 )
-
-            if getattr(chunk, "usage_metadata", None):
-                usage = chunk.usage_metadata
-
-        full_content = "".join(full_text_parts)
-        history.append(AIMessage(content=full_content))
-        session_id = self._chat_session.save_session(ask.session_id, history)
-
-        if usage:
-            yield ChatModelDto(
-                response="",
-                session_id=session_id,
-                usage_info=usage,
-                tool_usage=[]
+        except Exception:
+            trace_logger.exception(
+                "agent.run.failed",
+                extra={
+                    "event": "agent.run.failed",
+                    "agent_id": run_context["agent_id"],
+                    "session_id": run_context["session_id"],
+                    "run_id": run_context["run_id"],
+                },
             )
+            raise
+        finally:
+            clear_run_context()
