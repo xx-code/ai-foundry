@@ -14,7 +14,8 @@ class Auth0JwtTokenService:
     def __init__(self, authority: str, audience: str) -> None:
         if not authority:
             raise ValueError("AUTH_AUTHORITY is required when IS_LOCAL_AUTH is false")
-        if not audience:
+        audiences = tuple(item.strip() for item in audience.split(",") if item.strip())
+        if not audiences:
             raise ValueError("AUTH_AUDIENCE is required when IS_LOCAL_AUTH is false")
 
         normalized = authority.strip().rstrip("/")
@@ -29,7 +30,7 @@ class Auth0JwtTokenService:
             parts = parts._replace(scheme="https")
             normalized = urlunsplit(parts).rstrip("/")
         self._issuer = normalized + "/"
-        self._audience = audience
+        self._audiences = audiences
         self._jwks_client = PyJWKClient(f"{normalized}/.well-known/jwks.json")
 
     def create_access_token(self, subject: str) -> str:
@@ -43,7 +44,7 @@ class Auth0JwtTokenService:
                 token,
                 signing_key.key,
                 algorithms=["RS256"],
-                audience=self._audience,
+                audience=self._audiences,
                 issuer=self._issuer,
                 options={"require": ["exp", "sub"]},
             )
