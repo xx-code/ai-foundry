@@ -85,13 +85,15 @@ class AgentService:
             raise ForbiddenException("AGENT_USER_FORBIDDEN")
         return agent
 
-    def get_agent(self, agent_id: str) -> Result[AgentDto]:
+    def get_agent(self, agent_id: str, user_id: str | None = None) -> Result[AgentDto]:
         try:
             agent = self._agent_repo.get(UUID(agent_id))
 
             if agent is None:
                 raise NotFoundException(
                     "AGENT_NOT_FOUND", "agent est introuvable")
+            if user_id is not None and agent.user_id != UUID(user_id):
+                raise ForbiddenException("AGENT_USER_FORBIDDEN")
 
             model = self._model_repo.get(agent.model_id)
             if model is None:
@@ -185,6 +187,8 @@ class AgentService:
             if agent is None:
                 raise NotFoundException(
                     "AGENT_NOT_FOUND", "l'agent est introuvable")
+            if agent.user_id != user_id:
+                raise ForbiddenException("AGENT_USER_FORBIDDEN")
 
             if input.name is not None:
                 agent.set_name(input.name)
@@ -241,8 +245,8 @@ class AgentService:
 
             query = Query(
                 conditions=(
-                    Condition("agent_id", Comparator.EQUAL, input.user_id),
-                    Condition("tool_id", Comparator.EQUAL, input.type if isSysTool else input.tool_id),
+                    Condition("agent_id", Comparator.EQUAL, agent_id),
+                    Condition("tool_id", Comparator.EQUAL, input.type.value if isSysTool else input.tool_id),
                 )
             )
             agent_tools = self._agent_tool_repo.get_all(query)
@@ -262,7 +266,7 @@ class AgentService:
                 )
             else:
                 mcp_server = self._user_mcp_service.get_user_mcp_server(
-                    input.tool_id).get_or_throw()
+                    input.tool_id, input.user_id).get_or_throw()
                 tool = AgentTool(
                     agent_id=tool.agent_id,
                     tool_id=str(mcp_server.id),

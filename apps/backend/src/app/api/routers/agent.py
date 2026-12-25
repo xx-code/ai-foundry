@@ -48,10 +48,10 @@ def create_agent(
 @router.get("/{agent_id}", response_model=AgentResponse)
 def get_agent(
     agent_id: str,
-    _: CurrentUserIdDep,
+    user_id: CurrentUserIdDep,
     service: AgentServiceDep,
 ) -> AgentResponse:
-    agent = service.get_agent(agent_id).get_or_throw()
+    agent = service.get_agent(agent_id, user_id).get_or_throw()
     return AgentResponse.from_service(agent)
 
 

@@ -9,12 +9,12 @@ type ChatMessage = {
     content: string
 }
 
-const { ask } = useModelChat(() => props.modelId)
+const { ask, stream } = useModelChat(() => props.modelId)
 
 const messages = ref<ChatMessage[]>([])
 const input = ref('')
 const loading = ref(false)
-const sessionId = ref('')
+const sessionId = ref(crypto.randomUUID())
 const scroller = ref<HTMLElement | null>(null)
 
 function stringify(value: unknown): string {
@@ -39,12 +39,35 @@ async function send() {
     loading.value = true
     scrollToBottom()
 
+    const assistantId = crypto.randomUUID()
+    let streamed = false
+
     try {
-        const res = await ask({ message, sessionId: sessionId.value })
-        sessionId.value = res.sessionId
-        push('assistant', stringify(res.response))
+        await stream({ message, sessionId: sessionId.value }, (chunk) => {
+            if (chunk.sessionId) sessionId.value = chunk.sessionId
+            const content = stringify(chunk.response ?? '')
+            if (!streamed) {
+                messages.value.push({ id: assistantId, role: 'assistant', content })
+                streamed = true
+            } else if (content) {
+                const current = messages.value.find((m) => m.id === assistantId)
+                if (current) current.content += content
+            }
+        })
+
+        if (!streamed) push('assistant', 'Aucune réponse reçue.')
     } catch {
-        push('error', 'Le modèle n’a pas répondu. Vérifie la clé du fournisseur et réessaie.')
+        if (!streamed) {
+            try {
+                const res = await ask({ message, sessionId: sessionId.value })
+                sessionId.value = res.sessionId
+                push('assistant', stringify(res.response))
+            } catch {
+                push('error', 'Le modèle n’a pas répondu. Vérifie la clé du fournisseur et réessaie.')
+            }
+        } else {
+            push('error', 'Le flux a été interrompu.')
+        }
     } finally {
         loading.value = false
         scrollToBottom()

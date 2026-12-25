@@ -6,9 +6,9 @@ from app.domain.queries.comparator import Comparator
 from app.domain.queries.condition import Condition
 from app.domain.queries.query import Query
 from app.application.services.dto.base import CreatedDto, ListDto, Result
-from app.application.services.dto.provider_key import AddProviderKeyDto, AiProviderKeyDto
+from app.application.services.dto.provider_key import AddProviderKeyDto, AiProviderKeyDto, UpdateProviderKeyDto
 from app.domain.entities.ai_provider_key import AiProviderKey
-from app.domain.exception import AlreadyExistException, NotFoundException
+from app.domain.exception import AlreadyExistException, ForbiddenException, NotFoundException
 from app.domain.repositories.repository import Repository
 from app.domain.repositories.unit_of_work import UnitOfWork
 from app.domain.repositories.user_repository import UserRepository
@@ -61,13 +61,24 @@ class AiProviderKeyService:
         except Exception as e:
             return Result.fail(e)
 
-    def get_api_key(self, provider_id: str) -> Result[AiProviderKeyDto]:
+    def _get_owned_provider_key(self, provider_id: str, user_id: str) -> AiProviderKey:
+        provider_key = self._ai_provider_key_repo.get(uuid.UUID(provider_id))
+        if provider_key is None:
+            raise NotFoundException(
+                "AI_PROVIDER_ID_NOT_FOUND", "Ai provideur key est introuvable")
+        if provider_key.user_id != uuid.UUID(user_id):
+            raise ForbiddenException("AI_PROVIDER_KEY_USER_FORBIDDEN")
+        return provider_key
+
+    def get_api_key(self, provider_id: str, user_id: str | None = None) -> Result[AiProviderKeyDto]:
         try:
             provider_key = self._ai_provider_key_repo.get(
                 uuid.UUID(provider_id))
             if provider_key is None:
                 raise NotFoundException(
                     "AI_PROVIDER_ID_NOT_FOUND", "Ai provideur key est introuvable")
+            if user_id is not None and provider_key.user_id != uuid.UUID(user_id):
+                raise ForbiddenException("AI_PROVIDER_KEY_USER_FORBIDDEN")
 
             api_key = self._crypto.decrypt(provider_key.api_key)
 
@@ -77,6 +88,45 @@ class AiProviderKeyService:
                 api_key=api_key,
                 name=provider_key.name
             ))
+        except Exception as e:
+            return Result.fail(e)
+
+    def update_api_key(self, input: UpdateProviderKeyDto) -> Result[None]:
+        try:
+            provider_key = self._get_owned_provider_key(input.provider_id, input.user_id)
+
+            if input.name is not None:
+                if self._ai_provider_key_repo.exists(Query(
+                    conditions=(
+                        Condition("user_id", Comparator.EQUAL, provider_key.user_id),
+                        Condition("name", Comparator.EQUAL, input.name),
+                        Condition("id", Comparator.NOT_EQUAL, provider_key.id),
+                    )
+                )):
+                    raise AlreadyExistException(
+                        "KEY_PROVIDER_NAME_ALREADY_EXIST", f"name for key provider already exist {input.name}")
+                provider_key.set_name(input.name)
+
+            if input.provider is not None:
+                provider_key.set_provider(input.provider)
+
+            if input.api_key is not None:
+                provider_key.set_api_key(self._crypto.encrypt(input.api_key))
+
+            if provider_key.has_changed:
+                self._ai_provider_key_repo.update(provider_key)
+                self._uow.commit()
+
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def delete_api_key(self, provider_id: str, user_id: str) -> Result[None]:
+        try:
+            provider_key = self._get_owned_provider_key(provider_id, user_id)
+            self._ai_provider_key_repo.delete(str(provider_key.id))
+            self._uow.commit()
+            return Result.success(None)
         except Exception as e:
             return Result.fail(e)
 

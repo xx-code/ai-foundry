@@ -25,7 +25,7 @@ class OpenAiModelAdapter:
         items = [
             AiProviderModelDto(
                 model_id=getattr(model, "id", str(model)),
-                type=getattr(model, "type", getattr(model, "object", "MODEL")),
+                type=getattr(model, "id", getattr(model, "object", "MODEL")),
                 input_price="",
                 output_price="",
             )

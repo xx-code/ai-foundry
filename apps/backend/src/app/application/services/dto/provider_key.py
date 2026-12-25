@@ -14,6 +14,15 @@ class AddProviderKeyDto:
 
 
 @dataclass
+class UpdateProviderKeyDto:
+    provider_id: str
+    user_id: str
+    name: str | None = None
+    provider: AiProvider | None = None
+    api_key: str | None = None
+
+
+@dataclass
 class AiProviderKeyDto:
     provider_id: str
     provider: AiProvider

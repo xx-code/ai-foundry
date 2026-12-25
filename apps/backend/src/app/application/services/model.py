@@ -143,6 +143,9 @@ class ModelService:
 
                 model.set_name(input.name)
 
+            if input.default_instruction is not None:
+                model.set_default_instruction(input.default_instruction)
+
             if input.params is not None:
                 model.set_params(input.params)
 
@@ -237,7 +240,7 @@ class ModelService:
                 raise NotFoundException(
                     "MODEL_TOOL_NOT_FOUND", "le tool du model est introuvable")
 
-            if tool.model_id == uuid.UUID(model_id):
+            if tool.model_id != uuid.UUID(model_id):
                 raise ForbiddenException(
                     "DELETE_TOOL_MODEL_FORBIDDEN", "the tool is not bellow the model")
 

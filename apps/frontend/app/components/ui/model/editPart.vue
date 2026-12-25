@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import type { Model } from '~/types/ui/model'
-import { ModelToolType } from '~/shared/constants/model'
+import { ModelReasoningType, ModelToolType } from '~/shared/constants/model'
 
 type ModelDraft = Pick<Model, 'name' | 'defaultInstruction' | 'params'>
 
 const props = defineProps<{
     model: Model
     saving?: boolean
+    error?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -34,8 +35,7 @@ const isDirty = computed(() =>
     JSON.stringify(draft.value) !== JSON.stringify(toDraft(props.model))
 )
 
-// TODO: aligne avec ModelReasoningType (~/shared/constants/model)
-const reasoningItems = ['low', 'medium', 'high']
+const reasoningItems = Object.values(ModelReasoningType)
 
 function reset() {
     draft.value = toDraft(props.model)
@@ -86,8 +86,8 @@ function onToggleCodeInterpreter(val: boolean) {
                 <USlider
                     id="model-temperature"
                     v-model="draft.params.temperature"
-                    :min="0"
-                    :max="2"
+                    :min="0.1"
+                    :max="0.9"
                     :step="0.1"
                 />
             </div>
@@ -97,6 +97,17 @@ function onToggleCodeInterpreter(val: boolean) {
                 <UInput
                     id="model-max-tokens"
                     v-model.number="draft.params.maxTokens"
+                    type="number"
+                    :min="1"
+                    class="w-full"
+                />
+            </div>
+
+            <div class="space-y-2">
+                <label for="model-timeout" class="block font-mono text-xs">Timeout (s)</label>
+                <UInput
+                    id="model-timeout"
+                    v-model.number="draft.params.timeout"
                     type="number"
                     :min="1"
                     class="w-full"
@@ -142,6 +153,8 @@ function onToggleCodeInterpreter(val: boolean) {
                 <p v-else class="font-mono text-xs text-neutral-500">Aucun MCP connecté.</p>
             </div>
         </div>
+
+        <UAlert v-if="props.error" class="m-4" color="error" variant="soft" :title="props.error" />
 
         <!-- Actions (collées en bas) -->
         <div class="sticky bottom-0 mt-auto flex items-center justify-end gap-2 p-4 border-t border-neutral-900 bg-[#fff9ec]">

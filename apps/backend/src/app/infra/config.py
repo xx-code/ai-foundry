@@ -14,7 +14,7 @@ class Settings:
     database_url: str = os.getenv("DATABASE_URL", "")
     jwt_secret: str = os.getenv("JWT_SECRET", "")
     jwt_algorithm: str = "HS256"
-    jwt_expire_minutes: int = 60
+    jwt_expire_minutes: int = max(60, int(os.getenv("JWT_EXPIRE_MINUTES", "120")))
     crypt_secret: str = os.getenv("CRYPTO_SECRET", "")
     diff_bot_api_token: str = os.getenv("DIFF_BOT_API_TOKEN", "")
     agni_mcp_url: str = os.getenv("AGNI_MCP_URL", "")

@@ -1,8 +1,9 @@
 import type { ModelReasoningType, ModelToolType } from "~/shared/constants/model"
 
 export type ModelParamsResponse = {
-    temperature: number    
+    temperature: number
     max_tokens: number
+    timeout: number
     reasoning: ModelReasoningType
 }
 
@@ -30,11 +31,11 @@ export type AiProviderModelResponse = {
 
 export type ModelParamsRequest = ModelParamsResponse
 
-export type DepoloyModelRequest = {
+export type DeployModelRequest = {
     name: string
     provider_key_id: string
     provider_model_id: string
-    default_instruction?: string
+    default_instruction?: string | null
     params?: ModelParamsRequest
 }
 
@@ -46,5 +47,5 @@ export type UpdateModelRequest = {
 
 export type AddModelToolRequest = {
     tool_id: string
-    tool_type: string
+    tool_type: ModelToolType
 }

@@ -4,7 +4,7 @@ const route = useRoute()
 const links = [
     { label: 'Modèles', to: '/' },
     { label: 'Agents', to: '/agents' },
-    { label: 'Tools', to: '/tools' }
+    { label: 'Playbooks', to: '/playbooks' },
 ]
 
 function isActive(to: string) {
