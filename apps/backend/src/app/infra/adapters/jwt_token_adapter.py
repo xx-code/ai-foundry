@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import jwt
 
@@ -21,7 +22,7 @@ class JwtTokenService:
         # type: ignore
         return jwt.encode(payload, self._secret, algorithm=self._algorithm)
 
-    def verify(self, token: str) -> str:
+    def verify_claims(self, token: str) -> dict[str, Any]:
         try:
             payload = jwt.decode(  # type: ignore
                 token,
@@ -32,4 +33,7 @@ class JwtTokenService:
         except jwt.PyJWTError as e:
             raise UnAuthorizedException(
                 "INVALID_TOKEN", "Token invalide ou expiré") from e
-        return payload["sub"]
+        return payload
+
+    def verify(self, token: str) -> str:
+        return str(self.verify_claims(token)["sub"])

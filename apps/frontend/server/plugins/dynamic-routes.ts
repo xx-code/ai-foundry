@@ -52,18 +52,19 @@ export default defineNitroPlugin((nitroApp) => {
                     let targetUrl = withQuery(`${apiBase}${targetPath}`, query)
                     const token = getCookie(event, TOKEN_COOKIE)
 
-                    // if (config.session === 'create-oidc') {
-                    //     const body = await readBody(event)
-                    //     await $fetch.raw(targetUrl, {
-                    //         method: 'POST',
-                    //         headers: { authorization: `Bearer ${body.token}` }
-                    //     })
-                    //     setCookie(event, TOKEN_COOKIE, body.token, {
-                    //         ...COOKIE_OPTIONS,
-                    //         maxAge: getTokenMaxAge(body.token),
-                    //     })
-                    //     return { ok: true }
-                    // }
+                    if (config.session === 'create-oidc') {
+                        const body = await readBody(event)
+
+                        await $fetch.raw(targetUrl, {
+                            method: 'GET',
+                            headers: { authorization: `Bearer ${body.token}` }
+                        })
+                        setCookie(event, TOKEN_COOKIE, body.token, {
+                            ...COOKIE_OPTIONS,
+                            maxAge: getTokenMaxAge(body.token),
+                        })
+                        return { ok: true }
+                    }
 
 
                     if (config.session === 'create') {

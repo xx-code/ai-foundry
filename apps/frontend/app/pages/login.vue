@@ -9,7 +9,7 @@ const loginForm = reactive<FormLogin>({
 const loading = ref(false)
 
 const toast = useToast()
-const { login } = useAuth()
+const { login, isLocalAuth } = useAuth()
 
 const fieldUi = {
     label: 'text-[10px] font-bold uppercase tracking-wider text-neutral-900',
@@ -44,6 +44,20 @@ async function onSubmit(event: FormSubmitEvent<FormLogin>) {
         loading.value = false
     }
 }
+
+async function onSsoLogin() {
+    loading.value = true
+    try {
+        await login('en')
+    } catch (e: any) {
+        toast.add({
+            title: 'Connexion impossible',
+            description: 'Impossible de démarrer la connexion SSO, réessaie.',
+            color: 'error'
+        })
+        loading.value = false
+    }
+}
 </script>
 
 <template>
@@ -53,77 +67,114 @@ async function onSubmit(event: FormSubmitEvent<FormLogin>) {
 
         <!-- Panneau droit -->
         <div class="h-full flex justify-center items-center">
-            <UForm class="w-80" :state="loginForm" :validate="validate" @submit="onSubmit">
+            <div class="w-80">
                 <div class="anim-slide-up" style="--delay: 200ms">
                     <h2 class="text-2xl font-bold text-neutral-900 font-display">Connexion</h2>
-                    <p class="text-xs text-neutral-500 mt-0.5">Accède à ton atelier de modèles.</p>
+                    <p class="text-xs text-neutral-500 mt-0.5">
+                        {{ isLocalAuth ? 'Accède à ton atelier de modèles.' : 'Connecte-toi avec ton compte SSO pour accéder à l’atelier.' }}
+                    </p>
                 </div>
 
-                <div class="mt-8 space-y-4">
-                    <UFormField
-                        name="emailOrUsername"
-                        label="Email"
-                        :ui="fieldUi"
-                        class="anim-slide-up"
-                        style="--delay: 320ms"
-                    >
-                        <UiAuthInput
-                            v-model="loginForm.emailOrUsername"
-                            type="text"
-                            autocomplete="username"
-                            placeholder="leaf@foundry.local"
-                        />
-                    </UFormField>
-
-                    <UFormField
-                        name="password"
-                        label="Mot de passe"
-                        :ui="fieldUi"
-                        class="anim-slide-up"
-                        style="--delay: 420ms"
-                    >
-                        <UiAuthInput
-                            v-model="loginForm.password"
-                            type="password"
-                            autocomplete="current-password"
-                            placeholder="••••••••"
-                        />
-                    </UFormField> 
-                </div>
-
-                <button
-                    type="submit"
-                    :disabled="loading"
-                    class="anim-slide-up group mt-6 w-full py-3 bg-neutral-900 text-white text-xs font-bold tracking-widest uppercase
-                           shadow-[4px_4px_0_var(--color-primary-500)]
-                           transition-all duration-200 ease-out
-                           hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[6px_6px_0_var(--color-primary-500)]
-                           active:translate-x-1 active:translate-y-1 active:shadow-none
-                           disabled:opacity-70 disabled:cursor-not-allowed"
-                    style="--delay: 540ms"
+                <UForm
+                    v-if="isLocalAuth"
+                    class="mt-8"
+                    :state="loginForm"
+                    :validate="validate"
+                    @submit="onSubmit"
                 >
-                    <span class="inline-flex items-center justify-center gap-2">
-                        {{ loading ? 'Connexion…' : 'Se connecter' }}
-                        <span
-                            v-if="!loading"
-                            class="inline-block transition-transform duration-200 group-hover:translate-x-1"
-                        >→</span>
-                        <span v-else class="size-3 rounded-full border-2 border-white/40 border-t-white animate-spin" />
-                    </span>
-                </button>
+                    <div class="space-y-4">
+                        <UFormField
+                            name="emailOrUsername"
+                            label="Email"
+                            :ui="fieldUi"
+                            class="anim-slide-up"
+                            style="--delay: 320ms"
+                        >
+                            <UiAuthInput
+                                v-model="loginForm.emailOrUsername"
+                                type="text"
+                                autocomplete="username"
+                                placeholder="leaf@foundry.local"
+                            />
+                        </UFormField>
 
-                <div class="anim-slide-up mt-3 text-[11px] text-neutral-400" style="--delay: 640ms">
-                    <span>Pas de compte ? </span>
-                    <NuxtLink
-                        to="/register"
-                        class="text-primary-500 relative after:absolute after:left-0 after:-bottom-0.5 after:h-px after:w-full
-                               after:origin-left after:scale-x-0 after:bg-primary-500 after:transition-transform after:duration-300
-                               hover:after:scale-x-100"
+                        <UFormField
+                            name="password"
+                            label="Mot de passe"
+                            :ui="fieldUi"
+                            class="anim-slide-up"
+                            style="--delay: 420ms"
+                        >
+                            <UiAuthInput
+                                v-model="loginForm.password"
+                                type="password"
+                                autocomplete="current-password"
+                                placeholder="••••••••"
+                            />
+                        </UFormField>
+                    </div>
+
+                    <button
+                        type="submit"
+                        :disabled="loading"
+                        class="anim-slide-up group mt-6 w-full py-3 bg-neutral-900 text-white text-xs font-bold tracking-widest uppercase
+                               shadow-[4px_4px_0_var(--color-primary-500)]
+                               transition-all duration-200 ease-out
+                               hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[6px_6px_0_var(--color-primary-500)]
+                               active:translate-x-1 active:translate-y-1 active:shadow-none
+                               disabled:opacity-70 disabled:cursor-not-allowed"
+                        style="--delay: 540ms"
                     >
-                        Créer un compte
-                    </NuxtLink>
+                        <span class="inline-flex items-center justify-center gap-2">
+                            {{ loading ? 'Connexion…' : 'Se connecter' }}
+                            <span
+                                v-if="!loading"
+                                class="inline-block transition-transform duration-200 group-hover:translate-x-1"
+                            >→</span>
+                            <span v-else class="size-3 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                        </span>
+                    </button>
+
+                    <div class="anim-slide-up mt-3 text-[11px] text-neutral-400" style="--delay: 640ms">
+                        <span>Pas de compte ? </span>
+                        <NuxtLink
+                            to="/register"
+                            class="text-primary-500 relative after:absolute after:left-0 after:-bottom-0.5 after:h-px after:w-full
+                                   after:origin-left after:scale-x-0 after:bg-primary-500 after:transition-transform after:duration-300
+                                   hover:after:scale-x-100"
+                        >
+                            Créer un compte
+                        </NuxtLink>
+                    </div>
+                </UForm>
+
+                <div v-else class="mt-8">
+                    <button
+                        type="button"
+                        :disabled="loading"
+                        class="anim-slide-up group w-full py-3 bg-neutral-900 text-white text-xs font-bold tracking-widest uppercase
+                               shadow-[4px_4px_0_var(--color-primary-500)]
+                               transition-all duration-200 ease-out
+                               hover:-translate-x-0.5 hover:-translate-y-0.5 hover:shadow-[6px_6px_0_var(--color-primary-500)]
+                               active:translate-x-1 active:translate-y-1 active:shadow-none
+                               disabled:opacity-70 disabled:cursor-not-allowed"
+                        style="--delay: 320ms"
+                        @click="onSsoLogin"
+                    >
+                        <span class="inline-flex items-center justify-center gap-2">
+                            {{ loading ? 'Redirection…' : 'Se connecter avec SSO' }}
+                            <span
+                                v-if="!loading"
+                                class="inline-block transition-transform duration-200 group-hover:translate-x-1"
+                            >→</span>
+                            <span v-else class="size-3 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                        </span>
+                    </button>
+                    <p class="anim-slide-up mt-3 text-[11px] text-neutral-400" style="--delay: 420ms">
+                        Vous serez redirigé vers votre fournisseur d'identité.
+                    </p>
                 </div>
-            </UForm>
+            </div>
         </div>
     </div>
 </template>
