@@ -26,7 +26,7 @@ class Settings:
     diff_bot_api_token: str = os.getenv("DIFF_BOT_API_TOKEN", "")
     agni_mcp_url: str = os.getenv("AGNI_MCP_URL", "")
     agni_mcp_auth_endpoint_url: str = os.getenv("AGNI_MCP_AUTH_ENDPOINT", "")
-    is_local_auth: bool = _env_bool("IS_LOCAL_AUTH", True)
+    is_local_auth: bool = _env_bool("IS_LOCAL_AUTH", False)
     auth_authority: str = os.getenv("AUTH_AUTHORITY", "")
     auth_audience: str = os.getenv("AUTH_AUDIENCE", "")
 

@@ -1,0 +1,120 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Type de version
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io/xx-code
+  COMPONENTS: ai-foundry-frontend ai-foundry-backend
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute next version
+        id: ver
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          LAST=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+          LAST=${LAST:-v0.0.0}
+          IFS=. read -r MA MI PA <<< "${LAST#v}"
+          case "$BUMP" in
+            major) MA=$((MA+1)); MI=0; PA=0 ;;
+            minor) MI=$((MI+1)); PA=0 ;;
+            patch) PA=$((PA+1)) ;;
+            *) echo "Unsupported version bump: $BUMP" >&2; exit 1 ;;
+          esac
+          echo "version=$MA.$MI.$PA" >> "$GITHUB_OUTPUT"
+
+      - name: Fail if tag already exists
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
+            echo "Tag already exists"; exit 1
+          fi
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Retag release images
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          SOURCE_TAG="sha-${GITHUB_SHA}"
+          for image in $COMPONENTS; do
+            source="$REGISTRY/$image:$SOURCE_TAG"
+            docker buildx imagetools inspect "$source" >/dev/null
+            docker buildx imagetools create --tag "$REGISTRY/$image:$VERSION" "$source"
+          done
+
+      - name: Git tag + GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          TAG="v$VERSION"
+          gh release create "$TAG" --target "$GITHUB_SHA" --generate-notes
+
+  deploy:
+    needs: [release]
+    runs-on: ubuntu-latest
+    concurrency: { group: homelab-bump, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: xx-code/homelab
+          ref: main
+          token: ${{ secrets.HOMELAB_GITHUB_TOKEN }}
+          path: homelab
+
+      - name: Bump prod overlay
+        env:
+          VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          cd homelab
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+          manifest="k8s/apps/ai-foundry/kustomization.yaml"
+          tag_count=$(grep -cE '^[[:space:]]*newTag:' "$manifest" || true)
+          if [ "$tag_count" -ne 2 ]; then
+            echo "Expected two image tags in $manifest, found $tag_count" >&2
+            exit 1
+          fi
+          sed -i "s|newTag: .*|newTag: $VERSION|" "$manifest"
+          if git diff --quiet -- "$manifest"; then
+            echo "No image tag changed in $manifest" >&2
+            exit 1
+          fi
+          git diff --check
+          git add "$manifest"
+          git commit -m "chore(deploy): ai-foundry v$VERSION"
+          git pull --rebase origin main
+          git push origin HEAD:main
