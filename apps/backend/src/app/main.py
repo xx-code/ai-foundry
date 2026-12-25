@@ -9,6 +9,7 @@ from app.api.routers import (
     ai_provider,
     auth,
     chat,
+    health,
     model,
     playbook,
     user,
@@ -28,6 +29,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="AI Foundry", lifespan=lifespan)
     register_error_handlers(app)
+    app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(ai_provider.router)
     app.include_router(user.router)
