@@ -10,6 +10,10 @@ from .agent import AgentModel
 from .agent_tool import AgentToolModel
 from .playbook import PlaybookModel
 from .agent_playbook import AgentPlaybookModel
+from .task import TaskModel
+from .workflow import WorkflowModel
+from .trigger import TriggerModel
+from .trigger_run import TriggerRunModel
 
 __all__ = [
     "Base",
@@ -24,4 +28,8 @@ __all__ = [
     "AgentToolModel",
     "PlaybookModel",
     "AgentPlaybookModel",
+    "TaskModel",
+    "WorkflowModel",
+    "TriggerModel",
+    "TriggerRunModel",
 ]
