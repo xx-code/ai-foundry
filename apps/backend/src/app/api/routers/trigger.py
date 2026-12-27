@@ -1,6 +1,6 @@
-﻿from uuid import UUID
+from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Header
 from starlette import status
 
 from app.api.dependencies import CurrentUserIdDep, TriggerServiceDep
@@ -71,8 +71,14 @@ def run_trigger(
     trigger_id: UUID,
     user_id: CurrentUserIdDep,
     service: TriggerServiceDep,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> TriggerRunResponse:
-    run = service.dispatch_trigger(trigger_id, UUID(user_id)).get_or_throw()
+    run = service.dispatch_trigger(
+        trigger_id,
+        UUID(user_id),
+        idempotency_key=idempotency_key,
+        source_meta={"manual": True},
+    ).get_or_throw()
     return TriggerRunResponse.from_service(run)
 
 

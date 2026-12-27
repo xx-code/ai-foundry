@@ -1,20 +1,19 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Literal
-
-
-@dataclass
-class ExecutionResult:
-    status: Literal["SUCCEEDED", "FAILED"]
-    output: dict[str, Any] | None = None
-    error: str | None = None
+from app.application.adapters.runners import ExecutionResult, TaskRunner
+from app.application.services.agent import AgentService
+from app.domain.entities.task import Task
 
 
-class TaskRunner:
-    async def run(self, task_id: str, override_input: dict | None = None) -> ExecutionResult:
-        # Minimal placeholder: real task execution will be implemented later.
-        return ExecutionResult(
-            status="SUCCEEDED",
-            output={"dispatched": True, "target_type": "task", "target_id": str(task_id), "input": override_input or {}},
-        )
+class AgentTaskRunner(TaskRunner):
+    """Run a source-agnostic Task through its configured agent with structured output."""
+
+    def __init__(self, agent_service: AgentService) -> None:
+        self._agent_service = agent_service
+
+    def run(self, task: Task) -> ExecutionResult:
+        try:
+            output = self._agent_service.run_task(task).get_or_throw()
+            return ExecutionResult(status="SUCCEEDED", output=output)
+        except Exception as e:
+            return ExecutionResult(status="FAILED", error=str(e))

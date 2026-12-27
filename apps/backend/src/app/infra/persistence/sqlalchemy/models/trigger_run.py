@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import uuid
 from datetime import datetime
@@ -26,7 +26,7 @@ class TriggerRunModel(Base):
     source: Mapped[str] = mapped_column(String(50))
     scheduled_for: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
-    input_payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    source_meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     output_payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     status: Mapped[str] = mapped_column(String(50))
@@ -53,7 +53,7 @@ class TriggerRunModel(Base):
             target_id=self.target_id,
             source=TriggerRunSource(self.source),
             scheduled_for=self.scheduled_for,
-            input_payload=self.input_payload,
+            source_meta=self.source_meta,
             output_payload=self.output_payload,
             status=TriggerRunStatus(self.status),
             attempt=self.attempt,
@@ -78,7 +78,7 @@ class TriggerRunModel(Base):
             target_id=entity.target_id,
             source=entity.source.value,
             scheduled_for=entity.scheduled_for,
-            input_payload=entity.input_payload,
+            source_meta=entity.source_meta,
             output_payload=entity.output_payload,
             status=entity.status.value,
             attempt=entity.attempt,

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
@@ -110,7 +110,7 @@ class TriggerRunResponse(BaseModel):
     status: TriggerRunStatus
     attempt: int
     max_attempts: int
-    input_payload: dict[str, Any]
+    source_meta: dict[str, Any]
     output_payload: dict[str, Any] | None = None
     error: str | None = None
     started_at: datetime | None = None
@@ -131,7 +131,7 @@ class TriggerRunResponse(BaseModel):
             status=dto.status,
             attempt=dto.attempt,
             max_attempts=dto.max_attempts,
-            input_payload=dto.input_payload,
+            source_meta=dto.source_meta,
             output_payload=dto.output_payload,
             error=dto.error,
             started_at=dto.started_at,

@@ -15,6 +15,7 @@ from app.application.adapters.chat_temporal_session import ChatTemporalSession
 from app.application.services.chat import ChatService
 from app.application.services.agent import AgentService
 from app.application.services.playbook import PlaybookService
+from app.application.services.task import TaskService
 from app.application.services.trigger import TriggerService
 from app.domain.repositories.model_repository import ModelRepository
 from app.infra.adapters.chat_temporal_session import ChatTemporalSessionTTLCache
@@ -68,6 +69,9 @@ from app.infra.adapters.jwt_token_adapter import JwtTokenService
 from app.infra.adapters.provider_model_adapter import FactoryProviderAiModelRepository
 from app.infra.config import Settings, get_settings
 from app.infra.adapters.password_hasher import ScryptPasswordHasher
+from app.infra.runners.task_runner import AgentTaskRunner
+from app.infra.runners.workflow_runner import PlaceholderWorkflowRunner
+from app.application.adapters.runners import TaskRunner, WorkflowRunner
 from app.infra.persistence.sqlalchemy.database import Database
 from app.infra.persistence.sqlalchemy.repositories.ai_provider import SqlAlchemyAiProviderkeyRepository
 from app.infra.persistence.sqlalchemy.repositories.audit import SqlAlchemyAuditRepository
@@ -373,12 +377,37 @@ def get_agent_service(
     )
 
 
+def get_task_service(
+    user_repo: Annotated[UserRepository, Depends(get_user_repository)],
+    task_repo: Annotated[Repository[Task], Depends(get_task_repository)],
+    uow: Annotated[UnitOfWork, Depends(get_uow)],
+) -> TaskService:
+    return TaskService(
+        user_repo=user_repo,
+        task_repo=task_repo,
+        uow=uow,
+    )
+
+
+def get_task_runner(
+    agent_service: Annotated[AgentService, Depends(get_agent_service)],
+) -> TaskRunner:
+    return AgentTaskRunner(agent_service)
+
+
+@lru_cache
+def get_workflow_runner() -> WorkflowRunner:
+    return PlaceholderWorkflowRunner()
+
+
 def get_trigger_service(
     trigger_repo: Annotated[Repository[Trigger], Depends(get_trigger_repository)],
     trigger_run_repo: Annotated[Repository[TriggerRun], Depends(get_trigger_run_repository)],
     task_repo: Annotated[Repository[Task], Depends(get_task_repository)],
     workflow_repo: Annotated[Repository[Workflow], Depends(get_workflow_repository)],
     cron_translator: CronTranslatorDep,
+    task_runner: Annotated[TaskRunner, Depends(get_task_runner)],
+    workflow_runner: Annotated[WorkflowRunner, Depends(get_workflow_runner)],
     uow: Annotated[UnitOfWork, Depends(get_uow)],
 ) -> TriggerService:
     return TriggerService(
@@ -387,6 +416,8 @@ def get_trigger_service(
         task_repo=task_repo,
         workflow_repo=workflow_repo,
         cron_translator=cron_translator,
+        task_runner=task_runner,
+        workflow_runner=workflow_runner,
         uow=uow,
     )
 
@@ -400,6 +431,7 @@ AiProviderKeyServiceDep = Annotated[AiProviderKeyService, Depends(
 ModelServiceDep = Annotated[ModelService, Depends(get_model_service)]
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
 AgentServiceDep = Annotated[AgentService, Depends(get_agent_service)]
+TaskServiceDep = Annotated[TaskService, Depends(get_task_service)]
 TriggerServiceDep = Annotated[TriggerService, Depends(get_trigger_service)]
 
 

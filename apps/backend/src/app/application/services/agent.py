@@ -1,5 +1,7 @@
+import json
 import logging
 from collections.abc import Iterator
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
@@ -7,11 +9,15 @@ from app.application.services.ai_provider_key import AiProviderKeyService
 from app.application.services.ai_tool import AiToolService
 from app.application.services.dto.ai_tool import ToolSelectionDto
 from app.domain.entities.playbook import Playbook
+from app.domain.entities.task import Task
 from app.domain.enums.model_reasoning import ModelReasoning
 from langchain.chat_models import init_chat_model
 from langchain.agents import create_agent
-from langchain.messages import AIMessageChunk, AIMessage, SystemMessage
+from langchain.messages import AIMessageChunk, AIMessage, SystemMessage, HumanMessage
 from langchain.agents.middleware import ToolRetryMiddleware, ModelRetryMiddleware
+from langchain.agents.structured_output import ToolStrategy
+from jsonschema import Draft202012Validator, ValidationError as JsonSchemaValidationError
+from pydantic import BaseModel
 
 from app.application.adapters.mcp_client_tool import McpClientTool
 from app.application.services.dto.agent import (
@@ -23,6 +29,7 @@ from app.application.services.dto.agent import (
     UpdateAgentDto,
 )
 from app.application.services.dto.base import CreatedDto, ListDto, Result
+from app.application.services.dto.task import unwrap_output_schema
 from app.application.services.dto.chat import ChatModelDto
 from app.application.services.dto.playbook import AgentPlaybookDto, PlaybookDto
 from app.application.services.user_mcp_tool import UserMcpToolServerService
@@ -32,7 +39,7 @@ from app.domain.entities.agent_tool import AgentTool
 from app.domain.entities.model import Model
 from app.domain.entities.user import User
 from app.domain.enums.ai_tool import AiToolType
-from app.domain.exception import ForbiddenException, NotFoundException, AlreadyExistException
+from app.domain.exception import ForbiddenException, NotFoundException, AlreadyExistException, ValidationException
 from app.domain.queries.comparator import Comparator
 from app.domain.queries.condition import Condition
 from app.domain.queries.query import Query
@@ -400,7 +407,7 @@ class AgentService:
         except Exception as e:
             return Result.fail(e)
 
-    def _prepare_agent(self, ask: AskAgentDto):
+    def _prepare_agent(self, ask: AskAgentDto, response_format: Any = None):
         run_context = {
             "agent_id": str(ask.agent_id),
             "session_id": ask.session_id,
@@ -429,6 +436,7 @@ class AgentService:
             name=agent_info.name,
             model=model,
             tools=tools,
+            response_format=response_format,
             middleware=[
                 ToolRetryMiddleware(
                     max_retries=3,
@@ -501,6 +509,83 @@ class AgentService:
                     "event": "agent.run.failed",
                     "agent_id": str(ask.agent_id),
                     "session_id": ask.session_id,
+                    "error_type": type(e).__name__,
+                },
+            )
+            return Result.fail(e)
+        finally:
+            clear_run_context()
+
+    @staticmethod
+    def _normalize_structured_output(value: Any, schema: dict) -> dict:
+        if isinstance(value, BaseModel):
+            value = value.model_dump()
+        if not isinstance(value, dict):
+            raise ValidationException("TASK_OUTPUT_INVALID", "La sortie de l'agent n'est pas un objet JSON")
+        try:
+            Draft202012Validator(schema).validate(value)
+        except JsonSchemaValidationError as e:
+            raise ValidationException(
+                "TASK_OUTPUT_SCHEMA_MISMATCH",
+                f"Sortie invalide selon output_schema: {e.message}",
+            ) from e
+        return value
+
+    def run_task(self, task: Task) -> Result[dict]:
+        """Run the task's agent with a structured output constrained by task.output_schema."""
+        try:
+            schema = unwrap_output_schema(task.output_schema)
+            if not isinstance(schema, dict) or schema.get("type") != "object":
+                raise ValidationException(
+                    "TASK_OUTPUT_SCHEMA_INVALID",
+                    "output_schema doit etre un JSON Schema de type object",
+                )
+            try:
+                Draft202012Validator.check_schema(schema)
+            except JsonSchemaValidationError as e:
+                raise ValidationException(
+                    "TASK_OUTPUT_SCHEMA_INVALID",
+                    f"output_schema invalide: {e.message}",
+                ) from e
+
+            strategy_schema = schema
+            if task.output_schema is not schema and "name" in task.output_schema:
+                strategy_schema = {**schema, "title": schema.get("title") or task.output_schema["name"]}
+
+            ask = AskAgentDto(
+                agent_id=task.agent_id,
+                message=HumanMessage(json.dumps(task.input or {}, ensure_ascii=False)),
+                session_id=f"task:{task.id}:{uuid4()}",
+            )
+            agent, _, payload, run_context = self._prepare_agent(
+                ask,
+                response_format=ToolStrategy(strategy_schema),
+            )
+            result = agent.invoke(payload, context=run_context)  # type: ignore
+
+            structured = result.get("structured_response")
+            if structured is None:
+                last_ai = next(
+                    (m for m in reversed(result.get("messages", [])) if isinstance(m, AIMessage)),
+                    None,
+                )
+                content = self._extract_text(last_ai.content) if last_ai else ""
+                try:
+                    structured = json.loads(content)
+                except json.JSONDecodeError as e:
+                    raise ValidationException(
+                        "TASK_OUTPUT_INVALID",
+                        "La sortie structuree est absente et le texte de l'agent n'est pas du JSON",
+                    ) from e
+
+            return Result.success(self._normalize_structured_output(structured, schema))
+        except Exception as e:
+            trace_logger.exception(
+                "task.run.failed",
+                extra={
+                    "event": "task.run.failed",
+                    "task_id": str(task.id),
+                    "agent_id": str(task.agent_id),
                     "error_type": type(e).__name__,
                 },
             )

@@ -1,10 +1,11 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.application.adapters.cron_translator import CronTranslator
+from app.application.adapters.runners import TaskRunner, WorkflowRunner
 from app.application.services.dto.base import CreatedDto, ListDto, Result
 from app.application.services.dto.trigger import CreateTriggerDto, TriggerDto, UpdateTriggerDto
 from app.application.services.dto.trigger_run import TriggerRunDto
@@ -14,12 +15,18 @@ from app.domain.entities.trigger_run import TriggerRun
 from app.domain.entities.workflow import Workflow
 from app.domain.enums.trigger import TriggerStatusType, TriggerTargetType, TriggerType
 from app.domain.enums.trigger_run import TriggerRunSource, TriggerRunStatus
-from app.domain.exception import ForbiddenException, NotFoundException, ValidationException
+from app.domain.exception import (
+    AlreadyExistException,
+    ForbiddenException,
+    NotFoundException,
+    ValidationException,
+)
 from app.domain.queries.comparator import Comparator
 from app.domain.queries.condition import Condition
 from app.domain.queries.query import Query
 from app.domain.repositories.repository import Repository
 from app.domain.repositories.unit_of_work import UnitOfWork
+from app.workers.run_worker import execute_run
 
 
 class TriggerService:
@@ -30,12 +37,16 @@ class TriggerService:
             task_repo: Repository[Task],
             workflow_repo: Repository[Workflow],
             cron_translator: CronTranslator,
+            task_runner: TaskRunner,
+            workflow_runner: WorkflowRunner,
             uow: UnitOfWork):
         self._trigger_repo = trigger_repo
         self._trigger_run_repo = trigger_run_repo
         self._task_repo = task_repo
-        self._cron_translator = cron_translator
         self._workflow_repo = workflow_repo
+        self._cron_translator = cron_translator
+        self._task_runner = task_runner
+        self._workflow_runner = workflow_runner
         self._uow = uow
 
     def _get_owned_trigger(self, trigger_id: UUID, user_id: UUID) -> Trigger:
@@ -71,9 +82,6 @@ class TriggerService:
         except ZoneInfoNotFoundError as e:
             raise ValidationException("TRIGGER_TIMEZONE_INVALID", f"timezone invalide: {tz_name}") from e
 
-    def _now_in_trigger_tz(self, trigger: Trigger) -> datetime:
-        return datetime.now(self._resolve_timezone(trigger.timezone))
-
     def _initial_next_run_at(self, trigger: Trigger, base: datetime | None = None) -> datetime | None:
         tz = self._resolve_timezone(trigger.timezone)
         base = base.astimezone(tz) if base is not None else datetime.now(tz)
@@ -90,13 +98,11 @@ class TriggerService:
 
     def create_trigger(self, data: CreateTriggerDto) -> Result[CreatedDto]:
         try:
+            self._resolve_timezone(data.timezone)
             self._ensure_target_exists(data.target_type, data.target_id, data.user_id)
 
             trigger = data.to_model()
-            next_run_at = (
-                self._cron_translator.next_run(trigger.cron_expr, datetime.now())
-                if trigger.cron_expr is not None else self._initial_next_run_at(trigger)
-            )
+            next_run_at = self._initial_next_run_at(trigger)
             if next_run_at is not None:
                 trigger.schedule_next_run(next_run_at)
 
@@ -117,10 +123,9 @@ class TriggerService:
             if data.payload is not None:
                 trigger.set_payload(data.payload)
 
-            # schedule-related updates are limited to keep behavior explicit
             if any(v is not None for v in (data.cron_expr, data.due_at, data.interval_sec, data.timezone)):
-                # rebuild with validated schedule config
                 new_timezone = data.timezone if data.timezone is not None else trigger.timezone
+                self._resolve_timezone(new_timezone)
                 new_cron = data.cron_expr if data.cron_expr is not None else trigger.cron_expr
                 new_due = data.due_at if data.due_at is not None else trigger.due_at
                 new_interval = data.interval_sec if data.interval_sec is not None else trigger.interval_sec
@@ -161,51 +166,74 @@ class TriggerService:
     def list_triggers(self, user_id: UUID) -> Result[ListDto[TriggerDto]]:
         try:
             query = Query(
-                conditions=(
-                    Condition(field="user_id", operator=Comparator.EQUAL, value=user_id),
-                )
+                conditions=(Condition(field="user_id", operator=Comparator.EQUAL, value=user_id),)
             )
             triggers = self._trigger_repo.get_all(query)
             return Result.success(
-                ListDto(
-                    items=[TriggerDto.from_model(t) for t in triggers.items],
-                    total=triggers.total,
-                )
+                ListDto(items=[TriggerDto.from_model(t) for t in triggers.items], total=triggers.total)
             )
         except Exception as e:
             return Result.fail(e)
 
-    def dispatch_trigger(self, trigger_id: UUID, user_id: UUID) -> Result[TriggerRunDto]:
-        """Manually handle/dispatch a trigger: create a run and execute it."""
+    def dispatch_trigger(
+        self,
+        trigger_id: UUID,
+        user_id: UUID,
+        *,
+        idempotency_key: str | None = None,
+        source_meta: dict | None = None,
+    ) -> Result[TriggerRunDto]:
+        """Manually dispatch a trigger and execute its target Task/Workflow."""
         try:
             trigger = self._get_owned_trigger(trigger_id, user_id)
             if trigger.status != TriggerStatusType.ACTIVE:
                 raise ValidationException("TRIGGER_NOT_ACTIVE", "Le trigger n'est pas actif")
+
+            if idempotency_key:
+                query = Query(
+                    conditions=(
+                        Condition(field="idempotency_key", operator=Comparator.EQUAL, value=idempotency_key),
+                    )
+                )
+                existing = next(iter(self._trigger_run_repo.get_all(query).items), None)
+                if existing is not None:
+                    if existing.trigger_id != trigger.id:
+                        raise AlreadyExistException("RUN_IDEMPOTENCY_CONFLICT", "idempotency_key deja utilisee")
+                    return Result.success(TriggerRunDto.from_model(existing))
+            else:
+                idempotency_key = f"manual:{trigger.id}:{uuid4()}"
 
             self._ensure_target_exists(trigger.target_type, trigger.target_id, user_id)
 
             now = datetime.now(timezone.utc)
             run = TriggerRun(
                 trigger_id=trigger.id,
-                idempotency_key=f"manual:{trigger.id}:{now.timestamp()}",
+                idempotency_key=idempotency_key,
                 target_type=trigger.target_type,
                 target_id=trigger.target_id,
                 source=TriggerRunSource.MANUAL,
                 scheduled_for=now,
-                input_payload=trigger.payload or {},
+                source_meta=source_meta or {},
                 status=TriggerRunStatus.PENDING,
                 max_attempts=1,
             )
 
-            # execute inline (minimal): mark running then succeed/fail
             run.mark_running(worker_id="inline", started_at=now, locked_until=now + timedelta(minutes=5))
             try:
-                output = self._execute_target(trigger)
-                run.mark_succeeded(output_payload=output, finished_at=datetime.now(timezone.utc))
+                task = self._task_repo.get(trigger.target_id) if trigger.target_type == TriggerTargetType.TASK else None
+                result = execute_run(
+                    run,
+                    task=task,
+                    task_runner=self._task_runner,
+                    workflow_runner=self._workflow_runner,
+                )
+                if result.status == "SUCCEEDED":
+                    run.mark_succeeded(output_payload=result.output, finished_at=datetime.now(timezone.utc))
+                else:
+                    run.mark_failed(error=result.error or "Run failed", finished_at=datetime.now(timezone.utc))
             except Exception as exec_err:
                 run.mark_failed(error=str(exec_err), finished_at=datetime.now(timezone.utc))
 
-            # update trigger schedule/status
             if trigger.trigger_type == TriggerType.ONCE:
                 trigger.mark_completed()
             elif trigger.trigger_type in (TriggerType.INTERVAL, TriggerType.CRON):
@@ -221,30 +249,11 @@ class TriggerService:
         except Exception as e:
             return Result.fail(e)
 
-    def _execute_target(self, trigger: Trigger) -> dict:
-        # Minimal execution: Task/Workflow execution is intentionally deferred.
-        # We just acknowledge the dispatch so the trigger/run plumbing works end-to-end.
-        if trigger.target_type == TriggerTargetType.TASK:
-            task = self._task_repo.get(trigger.target_id)
-            if task is None:
-                raise NotFoundException("TASK_NOT_FOUND", "La task cible est introuvable")
-            return {"dispatched": True, "target_type": "task", "target_id": str(trigger.target_id)}
-
-        if trigger.target_type == TriggerTargetType.WORKFLOW:
-            workflow = self._workflow_repo.get(trigger.target_id)
-            if workflow is None:
-                raise NotFoundException("WORKFLOW_NOT_FOUND", "Le workflow cible est introuvable")
-            return {"dispatched": True, "target_type": "workflow", "target_id": str(trigger.target_id)}
-
-        raise ValidationException("TRIGGER_TARGET_TYPE_INVALID", "Type de cible invalide")
-
     def list_runs(self, trigger_id: UUID, user_id: UUID) -> Result[ListDto[TriggerRunDto]]:
         try:
             self._get_owned_trigger(trigger_id, user_id)
             query = Query(
-                conditions=(
-                    Condition(field="trigger_id", operator=Comparator.EQUAL, value=trigger_id),
-                )
+                conditions=(Condition(field="trigger_id", operator=Comparator.EQUAL, value=trigger_id),)
             )
             runs = self._trigger_run_repo.get_all(query)
             return Result.success(
