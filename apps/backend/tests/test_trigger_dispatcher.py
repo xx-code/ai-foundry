@@ -16,7 +16,7 @@ from app.infra.persistence.sqlalchemy.models.task import TaskModel
 from app.infra.persistence.sqlalchemy.models.trigger import TriggerModel
 from app.infra.persistence.sqlalchemy.models.trigger_run import TriggerRunModel
 from app.infra.persistence.sqlalchemy.models.user import UserModel
-from app.infra.workers import claim_and_enqueue_due_triggers
+from app.infra.workers.trigger_scheduler import claim_and_enqueue_due_triggers
 
 
 DATABASE_URL = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL") or ""

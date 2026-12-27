@@ -380,11 +380,13 @@ def get_agent_service(
 def get_task_service(
     user_repo: Annotated[UserRepository, Depends(get_user_repository)],
     task_repo: Annotated[Repository[Task], Depends(get_task_repository)],
+    agent_repo: Annotated[Repository[Agent], Depends(get_agent_repository)],
     uow: Annotated[UnitOfWork, Depends(get_uow)],
 ) -> TaskService:
     return TaskService(
         user_repo=user_repo,
         task_repo=task_repo,
+        agent_repo=agent_repo,
         uow=uow,
     )
 

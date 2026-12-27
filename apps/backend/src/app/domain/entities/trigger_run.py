@@ -139,6 +139,7 @@ class TriggerRun(Entity):
         self._started_at = started_at
         self._locked_by = worker_id
         self._locked_until = locked_until
+        self._next_attempt_at = None
         self._error = None
         self._mark_changed()
 

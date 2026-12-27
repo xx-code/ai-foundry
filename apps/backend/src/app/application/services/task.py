@@ -47,7 +47,10 @@ class TaskService:
     def _validate_output_schema(output_schema: dict) -> None:
         schema = unwrap_output_schema(output_schema)
         if not isinstance(schema, dict) or schema.get("type") != "object":
-            raise ValidationException("TASK_OUTPUT_SCHEMA_INVALID", "output_schema doit etre un JSON Schema de type object")
+            raise ValidationException(
+                "TASK_OUTPUT_SCHEMA_INVALID",
+                "output_schema doit etre un JSON Schema de type object"
+            )
         try:
             Draft202012Validator.check_schema(schema)
         except JsonSchemaValidationError as e:

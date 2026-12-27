@@ -81,7 +81,7 @@ def test_run_task_unwraps_langchain_style_output_schema():
             return {"structured_response": {"answer": 4}}
 
     def fake_prepare(ask, response_format=None):
-        captured["schema"] = response_format.schema
+        captured["schema"] = response_format.schema  # type: ignore
         return FakeAgent(), [], {"messages": []}, {"agent_id": str(ask.agent_id)}
 
     service._prepare_agent = fake_prepare  # type: ignore[method-assign]
@@ -97,7 +97,9 @@ def test_task_runner_wraps_success_and_failure():
     ok = AgentTaskRunner(_agent_service_with_fake_prepare({"structured_response": {"answer": 4}})).run(_task())
     assert ok == ExecutionResult(status="SUCCEEDED", output={"answer": 4})
 
-    failing = AgentTaskRunner(_agent_service_with_fake_prepare({"messages": [AIMessage(content="not json")]})).run(_task())
+    failing = AgentTaskRunner(
+        _agent_service_with_fake_prepare({"messages": [AIMessage(content="not json")]})
+        ).run(_task())
     assert failing.status == "FAILED"
     assert failing.output is None
     assert "TASK_OUTPUT_INVALID" in (failing.error or "")

@@ -9,6 +9,7 @@ from app.application.adapters.runners import TaskRunner, WorkflowRunner
 from app.application.services.dto.base import CreatedDto, ListDto, Result
 from app.application.services.dto.trigger import CreateTriggerDto, TriggerDto, UpdateTriggerDto
 from app.application.services.dto.trigger_run import TriggerRunDto
+from app.application.services.trigger_execution import execute_run
 from app.domain.entities.task import Task
 from app.domain.entities.trigger import Trigger
 from app.domain.entities.trigger_run import TriggerRun
@@ -26,7 +27,6 @@ from app.domain.queries.condition import Condition
 from app.domain.queries.query import Query
 from app.domain.repositories.repository import Repository
 from app.domain.repositories.unit_of_work import UnitOfWork
-from app.workers.run_worker import execute_run
 
 
 class TriggerService:
