@@ -5,6 +5,7 @@ const links = [
     { label: 'Modèles', to: '/' },
     { label: 'Agents', to: '/agents' },
     { label: 'Playbooks', to: '/playbooks' },
+    { label: 'Tasks', to: '/tasks' },
 ]
 
 function isActive(to: string) {

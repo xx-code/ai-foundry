@@ -20,6 +20,10 @@ from app.infra.persistence.sqlalchemy.models import (  # noqa: F401
     AgentToolModel,
     PlaybookModel,
     AgentPlaybookModel,
+    TaskModel,
+    WorkflowModel,
+    TriggerModel,
+    TriggerRunModel,
 )
 
 # Load .env from the backend root (apps/backend/.env).

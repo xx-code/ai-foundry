@@ -50,7 +50,9 @@ ENV PATH="/opt/venv/bin:$PATH" \
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=ai-foundry:ai-foundry apps/backend/ .
 
-RUN mkdir -p "$HF_HOME" && chown -R ai-foundry:ai-foundry /home/ai-foundry
+# Capsule stores REPL session state under .capsule/sessions relative to /app.
+RUN mkdir -p "$HF_HOME" /app/.capsule \
+    && chown -R ai-foundry:ai-foundry /home/ai-foundry /app/.capsule
 
 USER ai-foundry
 EXPOSE 8000

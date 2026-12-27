@@ -1,5 +1,7 @@
+import json
 import logging
 from collections.abc import Iterator
+from typing import Any
 from uuid import UUID, uuid4
 
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
@@ -7,11 +9,15 @@ from app.application.services.ai_provider_key import AiProviderKeyService
 from app.application.services.ai_tool import AiToolService
 from app.application.services.dto.ai_tool import ToolSelectionDto
 from app.domain.entities.playbook import Playbook
+from app.domain.entities.task import Task
 from app.domain.enums.model_reasoning import ModelReasoning
 from langchain.chat_models import init_chat_model
 from langchain.agents import create_agent
-from langchain.messages import AIMessageChunk, AIMessage, SystemMessage
+from langchain.messages import AIMessageChunk, AIMessage, SystemMessage, HumanMessage, ToolMessage
 from langchain.agents.middleware import ToolRetryMiddleware, ModelRetryMiddleware
+from langchain.agents.structured_output import ToolStrategy
+from jsonschema import Draft202012Validator, ValidationError as JsonSchemaValidationError
+from pydantic import BaseModel
 
 from app.application.adapters.mcp_client_tool import McpClientTool
 from app.application.services.dto.agent import (
@@ -23,6 +29,7 @@ from app.application.services.dto.agent import (
     UpdateAgentDto,
 )
 from app.application.services.dto.base import CreatedDto, ListDto, Result
+from app.application.services.dto.task import unwrap_output_schema
 from app.application.services.dto.chat import ChatModelDto
 from app.application.services.dto.playbook import AgentPlaybookDto, PlaybookDto
 from app.application.services.user_mcp_tool import UserMcpToolServerService
@@ -32,7 +39,7 @@ from app.domain.entities.agent_tool import AgentTool
 from app.domain.entities.model import Model
 from app.domain.entities.user import User
 from app.domain.enums.ai_tool import AiToolType
-from app.domain.exception import ForbiddenException, NotFoundException, AlreadyExistException
+from app.domain.exception import ForbiddenException, NotFoundException, AlreadyExistException, ValidationException
 from app.domain.queries.comparator import Comparator
 from app.domain.queries.condition import Condition
 from app.domain.queries.query import Query
@@ -400,7 +407,7 @@ class AgentService:
         except Exception as e:
             return Result.fail(e)
 
-    def _prepare_agent(self, ask: AskAgentDto):
+    def _prepare_agent(self, ask: AskAgentDto, response_format: Any = None):
         run_context = {
             "agent_id": str(ask.agent_id),
             "session_id": ask.session_id,
@@ -429,6 +436,7 @@ class AgentService:
             name=agent_info.name,
             model=model,
             tools=tools,
+            response_format=response_format,
             middleware=[
                 ToolRetryMiddleware(
                     max_retries=3,
@@ -475,13 +483,43 @@ class AgentService:
             )
         return ""
 
+    @staticmethod
+    def _tool_usage_from_messages(messages: list[Any]) -> list[dict[str, Any]]:
+        calls_by_id: dict[str, dict[str, Any]] = {}
+        tool_usage: list[dict[str, Any]] = []
+
+        for message in messages:
+            if isinstance(message, (AIMessage, AIMessageChunk)):
+                for call in message.tool_calls:
+                    call_id = call.get("id")
+                    usage = {
+                        "tool_name": call["name"],
+                        "arguments": call.get("args") or {},
+                    }
+                    if call_id:
+                        calls_by_id[call_id] = usage
+                    tool_usage.append({**usage, "status": "started"})
+            elif isinstance(message, ToolMessage):
+                usage = calls_by_id.get(message.tool_call_id, {
+                    "tool_name": message.name or "unknown",
+                    "arguments": {},
+                })
+                tool_usage.append({
+                    **usage,
+                    "result": message.content,
+                    "status": "error" if message.status == "error" else "completed",
+                })
+
+        return tool_usage
+
     def run_agent(self, ask: AskAgentDto) -> Result[ChatModelDto]:
         try:
             agent, history, payload, run_context = self._prepare_agent(ask)
 
             result = agent.invoke(payload, context=run_context)  # type: ignore
 
-            last_ai = next((m for m in reversed(result.get("messages", [])) if isinstance(m, AIMessage)), None)
+            messages = result.get("messages", [])
+            last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
             content = last_ai.content if last_ai else ""
             usage = getattr(last_ai, "usage_metadata", None) if last_ai else None
 
@@ -492,7 +530,7 @@ class AgentService:
                 response=content,
                 session_id=session_id,
                 usage_info=usage,
-                tool_usage=[]
+                tool_usage=self._tool_usage_from_messages(messages)
             ))
         except Exception as e:
             trace_logger.exception(
@@ -508,13 +546,140 @@ class AgentService:
         finally:
             clear_run_context()
 
+    @staticmethod
+    def _normalize_structured_output(value: Any, schema: dict) -> dict:
+        if isinstance(value, BaseModel):
+            value = value.model_dump()
+        if not isinstance(value, dict):
+            raise ValidationException("TASK_OUTPUT_INVALID", "La sortie de l'agent n'est pas un objet JSON")
+        try:
+            Draft202012Validator(schema).validate(value)
+        except JsonSchemaValidationError as e:
+            raise ValidationException(
+                "TASK_OUTPUT_SCHEMA_MISMATCH",
+                f"Sortie invalide selon output_schema: {e.message}",
+            ) from e
+        return value
+
+    def run_task(self, task: Task) -> Result[dict]:
+        """Run the task's agent with a structured output constrained by task.output_schema."""
+        try:
+            schema = unwrap_output_schema(task.output_schema)
+            if not isinstance(schema, dict) or schema.get("type") != "object":
+                raise ValidationException(
+                    "TASK_OUTPUT_SCHEMA_INVALID",
+                    "output_schema doit etre un JSON Schema de type object",
+                )
+            try:
+                Draft202012Validator.check_schema(schema)
+            except JsonSchemaValidationError as e:
+                raise ValidationException(
+                    "TASK_OUTPUT_SCHEMA_INVALID",
+                    f"output_schema invalide: {e.message}",
+                ) from e
+
+            strategy_schema = schema
+            if task.output_schema is not schema and "name" in task.output_schema:
+                strategy_schema = {**schema, "title": schema.get("title") or task.output_schema["name"]}
+
+            ask = AskAgentDto(
+                agent_id=task.agent_id,
+                message=HumanMessage(json.dumps(task.input or {}, ensure_ascii=False)),
+                session_id=f"task:{task.id}:{uuid4()}",
+            )
+            agent, _, payload, run_context = self._prepare_agent(
+                ask,
+                response_format=ToolStrategy(strategy_schema),
+            )
+            result = agent.invoke(payload, context=run_context)  # type: ignore
+
+            structured = result.get("structured_response")
+            if structured is None:
+                last_ai = next(
+                    (m for m in reversed(result.get("messages", [])) if isinstance(m, AIMessage)),
+                    None,
+                )
+                content = self._extract_text(last_ai.content) if last_ai else ""
+                try:
+                    structured = json.loads(content)
+                except json.JSONDecodeError as e:
+                    raise ValidationException(
+                        "TASK_OUTPUT_INVALID",
+                        "La sortie structuree est absente et le texte de l'agent n'est pas du JSON",
+                    ) from e
+
+            return Result.success(self._normalize_structured_output(structured, schema))
+        except Exception as e:
+            trace_logger.exception(
+                "task.run.failed",
+                extra={
+                    "event": "task.run.failed",
+                    "task_id": str(task.id),
+                    "agent_id": str(task.agent_id),
+                    "error_type": type(e).__name__,
+                },
+            )
+            return Result.fail(e)
+        finally:
+            clear_run_context()
+
     def run_agent_stream(self, ask: AskAgentDto) -> Iterator[ChatModelDto]:
         agent, history, payload, run_context = self._prepare_agent(ask)
         full_text_parts: list[str] = []
+        pending_tool_chunks: dict[int | str, AIMessageChunk] = {}
+        tool_calls_by_id: dict[str, dict[str, Any]] = {}
+        tool_usage: list[dict[str, Any]] = []
         usage = None
 
         try:
             for chunk, _metadata in agent.stream(payload, stream_mode="messages", context=run_context):  # type: ignore
+                if isinstance(chunk, ToolMessage):
+                    call = tool_calls_by_id.pop(chunk.tool_call_id, None)
+                    if call is None:
+                        call = {
+                            "name": chunk.name or "unknown",
+                            "args": {},
+                        }
+                    usage_item = {
+                        "tool_name": call["name"],
+                        "arguments": call.get("args") or {},
+                    }
+                    tool_usage.extend((
+                        {**usage_item, "status": "started"},
+                        {
+                            **usage_item,
+                            "result": chunk.content,
+                            "status": "error" if chunk.status == "error" else "completed",
+                        },
+                    ))
+                    for index, accumulated in list(pending_tool_chunks.items()):
+                        if any(
+                            pending_call.get("id") == chunk.tool_call_id
+                            for pending_call in accumulated.tool_calls
+                        ):
+                            del pending_tool_chunks[index]
+                    continue
+
+                if isinstance(chunk, AIMessageChunk):
+                    for call_chunk in chunk.tool_call_chunks:
+                        index = call_chunk.get("index")
+                        key = index if isinstance(index, (int, str)) else call_chunk.get("id")
+                        if key is None:
+                            continue
+                        piece = AIMessageChunk(content="", tool_call_chunks=[call_chunk])
+                        accumulated = pending_tool_chunks.get(key)
+                        pending_tool_chunks[key] = accumulated + piece if accumulated else piece
+                        for call in pending_tool_chunks[key].tool_calls:
+                            if call.get("id"):
+                                tool_calls_by_id[call["id"]] = call  # type: ignore
+                    for call in chunk.tool_calls:
+                        if call.get("id"):
+                            tool_calls_by_id[call["id"]] = call  # type: ignore
+                elif isinstance(chunk, AIMessage):
+                    for call in chunk.tool_calls:
+                        if call.get("id"):
+                            tool_calls_by_id[call["id"]] = call  # type: ignore
+
                 # Ignorer chunk of tools
                 if not isinstance(chunk, (AIMessageChunk, AIMessage)):
                     trace_logger.debug(
@@ -536,7 +701,7 @@ class AgentService:
                         response=chunk_text,
                         session_id=ask.session_id,
                         usage_info=None,
-                        tool_usage=[]
+                        tool_usage=None
                     )
 
                 if getattr(chunk, "usage_metadata", None):
@@ -546,12 +711,12 @@ class AgentService:
             history.append(AIMessage(content=full_content))
             session_id = self._chat_session.save_session(ask.session_id, history)
 
-            if usage:
+            if usage or tool_usage:
                 yield ChatModelDto(
                     response="",
                     session_id=session_id,
                     usage_info=usage,
-                    tool_usage=[]
+                    tool_usage=tool_usage or None
                 )
         except Exception:
             trace_logger.exception(

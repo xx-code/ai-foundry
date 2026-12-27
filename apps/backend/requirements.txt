@@ -6,7 +6,6 @@ annotated-types==0.8.0
 anyio==4.15.1
 attrs==26.1.0
 authlib==1.9.1
--e file:///C:/Users/Auguste/Documents/ai-foundry/apps/backend
 beartype==0.23.1
 cachetools==7.2.4
 caio==0.12.9
@@ -110,7 +109,7 @@ pyperclip==1.11.0
 python-dateutil==4.0.0
 python-dotenv==1.2.4
 python-multipart==0.0.32
-pywin32==312
+pywin32==312; sys_platform == "win32"
 pywin32-ctypes==0.2.3
 pyyaml==6.0.3
 referencing==0.37.0

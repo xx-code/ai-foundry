@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,7 +20,7 @@ class TriggerRunDto:
     status: TriggerRunStatus
     attempt: int
     max_attempts: int
-    input_payload: dict
+    source_meta: dict
     output_payload: dict | None
     error: str | None
     started_at: datetime | None
@@ -41,7 +41,7 @@ class TriggerRunDto:
             status=data.status,
             attempt=data.attempt,
             max_attempts=data.max_attempts,
-            input_payload=data.input_payload,
+            source_meta=data.source_meta,
             output_payload=data.output_payload,
             error=data.error,
             started_at=data.started_at,

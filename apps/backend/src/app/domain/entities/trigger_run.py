@@ -16,7 +16,7 @@ class TriggerRun(Entity):
         target_id: UUID,
         source: TriggerRunSource,
         scheduled_for: datetime,
-        input_payload: dict | None = None,
+        source_meta: dict | None = None,
         output_payload: dict | None = None,
         status: TriggerRunStatus = TriggerRunStatus.PENDING,
         attempt: int = 0,
@@ -46,7 +46,7 @@ class TriggerRun(Entity):
         self._target_id = target_id
         self._source = source
         self._scheduled_for = scheduled_for
-        self._input_payload = input_payload or {}
+        self._source_meta = source_meta or {}
         self._output_payload = output_payload
         self._status = status
         self._attempt = attempt
@@ -83,8 +83,8 @@ class TriggerRun(Entity):
         return self._scheduled_for
 
     @property
-    def input_payload(self) -> dict:
-        return self._input_payload
+    def source_meta(self) -> dict:
+        return self._source_meta
 
     @property
     def output_payload(self) -> dict | None:
@@ -139,6 +139,7 @@ class TriggerRun(Entity):
         self._started_at = started_at
         self._locked_by = worker_id
         self._locked_until = locked_until
+        self._next_attempt_at = None
         self._error = None
         self._mark_changed()
 

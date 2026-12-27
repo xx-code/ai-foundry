@@ -259,5 +259,54 @@ export const API_ROUTES = {
             apiPath: '/playbooks/:id',
             method: 'DELETE'
         }
+    },
+    TASK: {
+        LIST: {
+            serverPath: '/api/tasks',
+            apiPath: '/tasks/',
+            method: 'GET'
+        },
+        CREATE: {
+            serverPath: '/api/tasks',
+            apiPath: '/tasks/',
+            method: 'POST'
+        },
+        GET: {
+            serverPath: '/api/tasks/:id',
+            apiPath: '/tasks/:id',
+            method: 'GET'
+        },
+        UPDATE: {
+            serverPath: '/api/tasks/:id',
+            apiPath: '/tasks/:id',
+            method: 'PUT'
+        },
+        DELETE: {
+            serverPath: '/api/tasks/:id',
+            apiPath: '/tasks/:id',
+            method: 'DELETE'
+        }
+    },
+    TRIGGER: {
+        LIST: {
+            serverPath: '/api/triggers',
+            apiPath: '/triggers/',
+            method: 'GET'
+        },
+        CREATE: {
+            serverPath: '/api/triggers',
+            apiPath: '/triggers/',
+            method: 'POST'
+        },
+        UPDATE: {
+            serverPath: '/api/triggers/:id',
+            apiPath: '/triggers/:id',
+            method: 'PUT'
+        },
+        DELETE: {
+            serverPath: '/api/triggers/:id',
+            apiPath: '/triggers/:id',
+            method: 'DELETE'
+        }
     }
 } satisfies Record<string, Record<string, ApiRouteDefinition>>
