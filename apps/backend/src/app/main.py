@@ -14,7 +14,8 @@ from app.api.routers import (
     playbook,
     user,
     user_mcp_server,
-    agent
+    agent,
+    trigger,
 )
 from app.infra.logging import configure_logging
 
@@ -38,6 +39,7 @@ def create_app() -> FastAPI:
     app.include_router(user_mcp_server.router)
     app.include_router(agent.router)
     app.include_router(playbook.router)
+    app.include_router(trigger.router)
     return app
 
 

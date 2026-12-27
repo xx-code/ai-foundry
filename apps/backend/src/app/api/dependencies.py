@@ -15,6 +15,7 @@ from app.application.adapters.chat_temporal_session import ChatTemporalSession
 from app.application.services.chat import ChatService
 from app.application.services.agent import AgentService
 from app.application.services.playbook import PlaybookService
+from app.application.services.trigger import TriggerService
 from app.domain.repositories.model_repository import ModelRepository
 from app.infra.adapters.chat_temporal_session import ChatTemporalSessionTTLCache
 from app.infra.persistence.sqlalchemy.repositories.model import SqlAlchemyModelRepository
@@ -25,6 +26,10 @@ from app.infra.persistence.sqlalchemy.repositories.agent import SqlAlchemyAgentR
 from app.infra.persistence.sqlalchemy.repositories.agent_tool import SqlAlchemyAgentToolRepository
 from app.infra.persistence.sqlalchemy.repositories.agent_playbook import SqlAlchemyAgentPlaybookRepository
 from app.infra.persistence.sqlalchemy.repositories.playbook import SqlAlchemyPlaybookRepository
+from app.infra.persistence.sqlalchemy.repositories.trigger import SqlAlchemyTriggerRepository
+from app.infra.persistence.sqlalchemy.repositories.trigger_run import SqlAlchemyTriggerRunRepository
+from app.infra.persistence.sqlalchemy.repositories.task import SqlAlchemyTaskRepository
+from app.infra.persistence.sqlalchemy.repositories.workflow import SqlAlchemyWorkflowRepository
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import create_engine
@@ -32,6 +37,7 @@ from sqlalchemy.orm import Session
 
 from app.application.adapters.audit_logger import AuditLogger
 from app.application.adapters.crypto import Crypto
+from app.application.adapters.cron_translator import CronTranslator
 from app.application.adapters.model_adapter import ProviderAiModelRepository
 from app.application.adapters.password_hasher import PasswordHasher
 from app.application.adapters.token_adapter import TokenAdapter
@@ -47,12 +53,17 @@ from app.domain.entities.agent_tool import AgentTool
 from app.domain.entities.model_tool import ModelTool
 from app.domain.entities.playbook import Playbook
 from app.domain.entities.user_mcp_server import UserMcpServer
+from app.domain.entities.trigger import Trigger
+from app.domain.entities.trigger_run import TriggerRun
+from app.domain.entities.task import Task
+from app.domain.entities.workflow import Workflow
 from app.domain.repositories.repository import Repository
 from app.domain.repositories.unit_of_work import UnitOfWork
 from app.domain.repositories.user_password_repository import UserPasswordRepository
 from app.domain.repositories.user_repository import UserRepository
 from app.infra.adapters.audit_logger_adapter import AuditLoggerAdapter
 from app.infra.adapters.crypto import CryptoAdpater
+from app.infra.adapters.cron_translator import CroniterCronTranslator
 from app.infra.adapters.jwt_token_adapter import JwtTokenService
 from app.infra.adapters.provider_model_adapter import FactoryProviderAiModelRepository
 from app.infra.config import Settings, get_settings
@@ -129,6 +140,11 @@ def get_mcp_client_tools() -> McpClientTool:
     return SystemMcpClientTool(s.agni_mcp_url, s.agni_mcp_auth_endpoint_url)
 
 
+@lru_cache
+def get_cron_translator() -> CronTranslator:
+    return CroniterCronTranslator()
+
+
 DatabaseDep = Annotated[Database, Depends(get_database)]
 HasherDep = Annotated[PasswordHasher, Depends(get_password_hasher)]
 TokenAdapterDep = Annotated[TokenAdapter, Depends(get_token_adapter)]
@@ -138,6 +154,7 @@ AiWebToolDep = Annotated[AiWebTool, Depends(get_ai_web_tool)]
 AiCodeInterpretorToolDep = Annotated[AiCodeInterpretorTool, Depends(
     get_ai_code_interpretor)]
 McpClientToolDep = Annotated[McpClientTool, Depends(get_mcp_client_tools)]
+CronTranslatorDep = Annotated[CronTranslator, Depends(get_cron_translator)]
 
 
 # --- Cheap objects, built per request (the session lives in Database's ContextVar)
@@ -194,6 +211,22 @@ def get_playbook_repository(session: SessionDep) -> Repository[Playbook]:
 
 def get_agent_playbook_repository(session: SessionDep) -> Repository[AgenPlaybook]:
     return SqlAlchemyAgentPlaybookRepository(session)
+
+
+def get_trigger_repository(session: SessionDep) -> Repository[Trigger]:
+    return SqlAlchemyTriggerRepository(session)
+
+
+def get_trigger_run_repository(session: SessionDep) -> Repository[TriggerRun]:
+    return SqlAlchemyTriggerRunRepository(session)
+
+
+def get_task_repository(session: SessionDep) -> Repository[Task]:
+    return SqlAlchemyTaskRepository(session)
+
+
+def get_workflow_repository(session: SessionDep) -> Repository[Workflow]:
+    return SqlAlchemyWorkflowRepository(session)
 
 
 def get_uow(session: SessionDep) -> UnitOfWork:
@@ -340,6 +373,24 @@ def get_agent_service(
     )
 
 
+def get_trigger_service(
+    trigger_repo: Annotated[Repository[Trigger], Depends(get_trigger_repository)],
+    trigger_run_repo: Annotated[Repository[TriggerRun], Depends(get_trigger_run_repository)],
+    task_repo: Annotated[Repository[Task], Depends(get_task_repository)],
+    workflow_repo: Annotated[Repository[Workflow], Depends(get_workflow_repository)],
+    cron_translator: CronTranslatorDep,
+    uow: Annotated[UnitOfWork, Depends(get_uow)],
+) -> TriggerService:
+    return TriggerService(
+        trigger_repo=trigger_repo,
+        trigger_run_repo=trigger_run_repo,
+        task_repo=task_repo,
+        workflow_repo=workflow_repo,
+        cron_translator=cron_translator,
+        uow=uow,
+    )
+
+
 UserServiceDep = Annotated[UserService, Depends(get_user_service)]
 PlaybookServiceDep = Annotated[PlaybookService, Depends(get_playbook_service)]
 UserMcpServerServiceDep = Annotated[UserMcpToolServerService, Depends(
@@ -349,6 +400,7 @@ AiProviderKeyServiceDep = Annotated[AiProviderKeyService, Depends(
 ModelServiceDep = Annotated[ModelService, Depends(get_model_service)]
 ChatServiceDep = Annotated[ChatService, Depends(get_chat_service)]
 AgentServiceDep = Annotated[AgentService, Depends(get_agent_service)]
+TriggerServiceDep = Annotated[TriggerService, Depends(get_trigger_service)]
 
 
 def get_current_user_id(
