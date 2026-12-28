@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Sequence
-from typing import Any, TypeAlias
+from typing import Any, ClassVar, TypeAlias
 from uuid import UUID, uuid4
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
@@ -28,6 +28,7 @@ class SubAgentInput(BaseModel):
 
 
 class SubAgentTool(BaseTool):
+    allowlist_exempt: ClassVar[bool] = True
     name: str = "delegate_to_subagent"
     description: str = (
         "Delegate a specific task to one of this agent's configured sub-agents."
