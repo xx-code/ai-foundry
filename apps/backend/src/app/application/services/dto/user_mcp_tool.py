@@ -48,3 +48,8 @@ class UserMcpServerDto:
             app=model.server_app,
             cred=cred
         )
+
+
+@dataclass
+class UserMcpToolDto:
+    tool_name: str

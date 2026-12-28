@@ -1,4 +1,4 @@
-import uuid
+from uuid import UUID
 
 from app.application.adapters.crypto import Crypto
 from app.domain.queries.comparator import Comparator
@@ -10,7 +10,7 @@ from app.application.services.dto.user_mcp_tool import (
     McpClientApp,
     UpdateUserMcpServerDto,
     UserMcpServerCredDto,
-    UserMcpServerDto,
+    UserMcpServerDto
 )
 from app.domain.entities.user import User
 from app.domain.entities.user_mcp_server import UserMcpServer
@@ -35,7 +35,7 @@ class UserMcpToolServerService:
 
     def add_server(self, input: AddUserMcpServerDto) -> Result[CreatedDto]:
         try:
-            user_id = uuid.UUID(input.user_id)
+            user_id = UUID(input.user_id)
             user = self._user_repo.get(user_id)
             if user is None:
                 raise NotFoundException(
@@ -84,12 +84,12 @@ class UserMcpToolServerService:
         user_id: str | None = None,
     ) -> Result[None]:
         try:
-            mcp_id = uuid.UUID(input.id)
+            mcp_id = UUID(input.id)
             mcp = self._user_mcp_tool_repo.get(mcp_id)
             if mcp is None:
                 raise NotFoundException(
                     "USER_MCP_TOOL_NOT_FOUND", "mcp tool not found est introuvable")
-            if user_id is not None and mcp.user_id != uuid.UUID(user_id):
+            if user_id is not None and mcp.user_id != UUID(user_id):
                 raise ForbiddenException("USER_MCP_FORBIDDEN")
 
             if input.api_key is not None:
@@ -107,7 +107,7 @@ class UserMcpToolServerService:
 
     def get_mcp_servers(self, user_id: str) -> Result[ListDto[UserMcpServerDto]]:
         try:
-            user = self._user_repo.get(uuid.UUID(user_id))
+            user = self._user_repo.get(UUID(user_id))
             if user is None:
                 raise NotFoundException(
                     "USER_NOT_FOUND", "l'utilisateur est introuvable")
@@ -137,11 +137,11 @@ class UserMcpToolServerService:
         user_id: str | None = None,
     ) -> Result[UserMcpServerDto]:
         try:
-            mcp = self._user_mcp_tool_repo.get(uuid.UUID(id))
+            mcp = self._user_mcp_tool_repo.get(UUID(id))
             if mcp is None:
                 raise NotFoundException(
                     "USER_MCP_TOOL_NOT_FOUND", "mcp tool not found est introuvable")
-            if user_id is not None and mcp.user_id != uuid.UUID(user_id):
+            if user_id is not None and mcp.user_id != UUID(user_id):
                 raise ForbiddenException("USER_MCP_FORBIDDEN")
 
             cred = UserMcpServerCredDto.from_value_object(
@@ -161,11 +161,11 @@ class UserMcpToolServerService:
         user_id: str | None = None,
     ) -> Result[None]:
         try:
-            mcp = self._user_mcp_tool_repo.get(uuid.UUID(id))
+            mcp = self._user_mcp_tool_repo.get(UUID(id))
             if mcp is None:
                 raise NotFoundException(
                     "USER_MCP_TOOL_NOT_FOUND", "mcp tool not found est introuvable")
-            if user_id is not None and mcp.user_id != uuid.UUID(user_id):
+            if user_id is not None and mcp.user_id != UUID(user_id):
                 raise ForbiddenException("USER_MCP_FORBIDDEN")
 
             self._user_mcp_tool_repo.delete(id)

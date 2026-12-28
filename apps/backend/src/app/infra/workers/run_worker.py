@@ -15,7 +15,7 @@ from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.application.adapters.runners import ExecutionResult, TaskRunner, WorkflowRunner
-from app.application.services.agent import AgentService
+from app.application.services.agents.agent import AgentService
 from app.application.services.trigger_execution import execute_run
 from app.domain.entities.task import Task
 from app.domain.entities.trigger_run import TriggerRun
@@ -47,6 +47,7 @@ def create_task_runner(session: Session) -> TaskRunner:
     # Keep API composition out of module import so the CLI starts independently.
     from app.api.dependencies import (
         get_agent_playbook_repository,
+        get_agent_hierarchy_adapter,
         get_agent_repository,
         get_agent_service,
         get_agent_tool_repository,
@@ -68,6 +69,7 @@ def create_task_runner(session: Session) -> TaskRunner:
     )
 
     user_repo = get_user_repository(session)
+    agent_repo = get_agent_repository(session)
     uow = get_uow(session)
     crypto = get_crypto()
     mcp_client_tools = get_mcp_client_tools()
@@ -91,7 +93,7 @@ def create_task_runner(session: Session) -> TaskRunner:
     )
     agent_service: AgentService = get_agent_service(
         user_repo,
-        get_agent_repository(session),
+        agent_repo,
         get_agent_tool_repository(session),
         get_model_repository(session),
         get_playbook_repository(session),
@@ -101,6 +103,7 @@ def create_task_runner(session: Session) -> TaskRunner:
         ai_tool_service,
         ai_provider_key_service,
         get_chat_temporal_session_cache(get_chat_session()),
+        get_agent_hierarchy_adapter(agent_repo),
         uow,
     )
     return AgentTaskRunner(agent_service)

@@ -1,4 +1,4 @@
-from langchain_core.tools import BaseTool
+from app.application.adapters.dto.tool import Tool
 
 from app.application.adapters.dto.mcp_client_tool import McpServerInfoDto
 from app.application.adapters.mcp_client_tool import McpClientTool
@@ -32,7 +32,7 @@ class SystemMcpClientTool(McpClientTool):
 
         return servers
 
-    def get_mcp_tool(self, mcp_tool_app: McpClientApp, cred: UserMcpServerCredDto | None = None) -> BaseTool | None:
+    def get_mcp_tool(self, mcp_tool_app: McpClientApp, cred: UserMcpServerCredDto | None = None) -> Tool | None:
         if mcp_tool_app == McpClientApp.AGNI_APP:
             api_key = {
                 "apiToken": cred.api_key} if cred and cred.api_key else None

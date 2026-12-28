@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from app.application.adapters.runners import ExecutionResult, TaskRunner
-from app.application.services.agent import AgentService
+from app.application.services.agents.agent import AgentService
 from app.domain.entities.task import Task
 
 

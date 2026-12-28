@@ -7,7 +7,7 @@ from typing import Any, Type
 
 from fastmcp import Client
 from fastmcp.client.auth import BearerAuth
-from langchain_core.tools import BaseTool
+from app.application.adapters.dto.tool import Tool
 from pydantic import BaseModel, Field, PrivateAttr
 import requests
 
@@ -21,7 +21,7 @@ class AgniMcpCallInput(BaseModel):
         default_factory=dict, description="Arguments object for the MCP tool.")
 
 
-class AgniMcpClientTool(BaseTool):
+class AgniMcpClientTool(Tool):
     name: str = "agni_finance_mcp"
     description: str = (
         "Connects via FastMCP to Agni, a personal finance tracking app focused on "
@@ -147,6 +147,9 @@ class AgniMcpClientTool(BaseTool):
     def list_tools(self) -> list[dict[str, Any]]:
         token = self._auth()
         return self._run_coro_sync(self._list_tools_async(token))
+
+    def list_tool(self) -> list[dict[str, Any]]:
+        return self.list_tools()
 
     def refresh_description_with_tools(self) -> str:
         """Fetch tools from Spring Boot MCP and append their schemas to this tool's description."""

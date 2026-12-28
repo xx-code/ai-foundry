@@ -1,7 +1,8 @@
 import asyncio
+from typing import Any
 
+from app.application.adapters.dto.tool import Tool
 from fastmcp import Client, FastMCP
-from langchain_core.tools import BaseTool
 from langchain_core.tools.base import ArgsSchema
 from pydantic import BaseModel, Field
 
@@ -20,7 +21,7 @@ class DemoMcpInput(BaseModel):
     )
 
 
-class DemoMcpClientTool(BaseTool):
+class DemoMcpClientTool(Tool):
     name: str = "demo_mcp_client"
     description: str = (
         "Appelle l'outil echo du serveur FastMCP de démonstration."
@@ -48,3 +49,21 @@ class DemoMcpClientTool(BaseTool):
 
     async def _arun(self, message: str) -> str:
         return await self._call_mcp(message)
+
+    def list_tool(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "echo",
+                "description": "Returns the supplied message.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "message": {
+                            "type": "string",
+                            "description": "Message to echo.",
+                        },
+                    },
+                    "required": ["message"],
+                },
+            },
+        ]

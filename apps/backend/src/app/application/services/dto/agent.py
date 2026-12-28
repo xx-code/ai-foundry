@@ -32,6 +32,7 @@ class UpdateAgentDto:
     agent_id: str
     model_id: str | None
     name: str | None
+    allowed_tools: list[str] | None
     instruction: str | None
 
 
