@@ -12,8 +12,9 @@ from app.infra.adapters.auth0_jwt_token_adapter import Auth0JwtTokenService
 from cachetools import TTLCache
 
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
+from app.application.adapters.agent_hierarchy import AgentHierarchyAdapter
 from app.application.services.chat import ChatService
-from app.application.services.agent import AgentService
+from app.application.services.agents.agent import AgentService
 from app.application.services.playbook import PlaybookService
 from app.application.services.task import TaskService
 from app.application.services.trigger import TriggerService
@@ -63,6 +64,7 @@ from app.domain.repositories.unit_of_work import UnitOfWork
 from app.domain.repositories.user_password_repository import UserPasswordRepository
 from app.domain.repositories.user_repository import UserRepository
 from app.infra.adapters.audit_logger_adapter import AuditLoggerAdapter
+from app.infra.adapters.agent_hierarchy import RepositoryAgentHierarchyAdapter
 from app.infra.adapters.crypto import CryptoAdpater
 from app.infra.adapters.cron_translator import CroniterCronTranslator
 from app.infra.adapters.jwt_token_adapter import JwtTokenService
@@ -203,6 +205,12 @@ def get_user_mcp_server_repository(session: SessionDep) -> Repository[UserMcpSer
 
 def get_agent_repository(session: SessionDep) -> Repository[Agent]:
     return SqlAlchemyAgentRepository(session)
+
+
+def get_agent_hierarchy_adapter(
+    agent_repo: Annotated[Repository[Agent], Depends(get_agent_repository)],
+) -> AgentHierarchyAdapter:
+    return RepositoryAgentHierarchyAdapter(agent_repo)
 
 
 def get_agent_tool_repository(session: SessionDep) -> Repository[AgentTool]:
@@ -359,6 +367,9 @@ def get_agent_service(
     ai_tool_service: Annotated[AiToolService, Depends(get_ai_tool_service)],
     ai_provider_key_service: Annotated[AiProviderKeyService, Depends(get_ai_provider_key_service)],
     chat_session: Annotated[ChatTemporalSession, Depends(get_chat_temporal_session_cache)],
+    agent_hierarchy_adapter: Annotated[
+        AgentHierarchyAdapter, Depends(get_agent_hierarchy_adapter)
+    ],
     uow: Annotated[UnitOfWork, Depends(get_uow)],
 ) -> AgentService:
     return AgentService(
@@ -373,6 +384,7 @@ def get_agent_service(
         ai_tool_service=ai_tool_service,
         ai_provider_key_service=ai_provider_key_service,
         chat_session=chat_session,
+        agent_hierarchy_adapter=agent_hierarchy_adapter,
         uow=uow,
     )
 

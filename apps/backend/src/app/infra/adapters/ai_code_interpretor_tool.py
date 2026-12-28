@@ -1,6 +1,6 @@
 from app.application.adapters.ai_code_interpretor_tool import AiCodeInterpretorTool
 from langchain_capsule import CapsuleJSREPLTool, CapsuleJSTool, CapsulePythonREPLTool, CapsulePythonTool
-from langchain_core.tools import BaseTool
+from langchain.tools import BaseTool
 
 
 class CapsuleAiCodeInterpretor(AiCodeInterpretorTool):

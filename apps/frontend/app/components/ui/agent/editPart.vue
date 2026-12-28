@@ -3,9 +3,11 @@ import { ModelToolType } from '~/shared/constants/model'
 import type { Agent, AgentDraft } from '~/types/ui/agent'
 import type { Model } from '~/types/ui/model'
 import type { UserMcpServer } from '~/types/ui/userMcpServer'
+import { getErrorMessage } from '~/utils/error'
 
 const props = defineProps<{
     agent: Agent
+    allowedTools: string[] | null
     models: Model[]
     mcpServers: UserMcpServer[]
     saving?: boolean
@@ -16,23 +18,38 @@ const emit = defineEmits<{
     save: [draft: AgentDraft]
     addTool: [type: ModelToolType, toolId?: string]
     removeTool: [toolRowId: string]
+    resetAllowedTools: []
     delete: []
 }>()
 
-function toDraft(agent: Agent): AgentDraft {
+function toDraft(agent: Agent, allowedTools = agent.allowedTools): AgentDraft {
     return {
         name: agent.name,
         modelId: agent.modelId,
-        instruction: agent.instruction ?? ''
+        instruction: agent.instruction ?? '',
+        allowedTools: allowedTools === null ? null : [...allowedTools],
+        outputSchema: agent.outputSchema === null ? null : { ...agent.outputSchema }
     }
 }
 
-const draft = ref<AgentDraft>(toDraft(props.agent))
+const draft = ref<AgentDraft>(toDraft(props.agent, props.allowedTools))
+const outputSchemaJson = ref(formatOutputSchema(props.agent.outputSchema))
+const outputSchemaError = ref<string | null>(null)
 const selectedMcp = ref<string>('')
 
-watch(() => props.agent, (agent) => { draft.value = toDraft(agent) }, { deep: true })
+watch(() => props.agent, (agent) => {
+    draft.value = toDraft(agent, props.allowedTools)
+    outputSchemaJson.value = formatOutputSchema(agent.outputSchema)
+    outputSchemaError.value = null
+}, { deep: true })
+watch(() => props.allowedTools, (allowedTools) => {
+    draft.value.allowedTools = allowedTools === null ? null : [...allowedTools]
+}, { deep: true })
 
-const isDirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(toDraft(props.agent)))
+const isDirty = computed(() => (
+    JSON.stringify(draft.value) !== JSON.stringify(toDraft(props.agent))
+    || outputSchemaJson.value !== formatOutputSchema(props.agent.outputSchema)
+))
 const modelItems = computed(() => props.models.map((m) => ({ label: m.name, value: m.id })))
 const mcpItems = computed(() => props.mcpServers.map((m) => ({ label: m.app, value: m.id })))
 const mcpTools = computed(() => props.agent.tools.filter((t) => t.toolType === ModelToolType.MCP_SERVER))
@@ -43,7 +60,35 @@ const hasWebSearch = computed(() => props.agent.tools.some((t) => t.toolType ===
 const hasCodeInterpreter = computed(() => props.agent.tools.some((t) => t.toolType === ModelToolType.CODE_INTERPRETOR))
 
 function reset() {
-    draft.value = toDraft(props.agent)
+    draft.value = toDraft(props.agent, props.agent.allowedTools)
+    outputSchemaJson.value = formatOutputSchema(props.agent.outputSchema)
+    outputSchemaError.value = null
+    emit('resetAllowedTools')
+}
+
+function formatOutputSchema(schema: Record<string, unknown> | null): string {
+    return schema === null ? '' : JSON.stringify(schema, null, 2)
+}
+
+function parseOutputSchema(value: string): Record<string, unknown> | null {
+    if (!value.trim()) return null
+    const parsed: unknown = JSON.parse(value)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Le schéma de sortie doit être un objet JSON.')
+    }
+    return parsed as Record<string, unknown>
+}
+
+function save() {
+    outputSchemaError.value = null
+    try {
+        emit('save', {
+            ...draft.value,
+            outputSchema: parseOutputSchema(outputSchemaJson.value)
+        })
+    } catch (e) {
+        outputSchemaError.value = getErrorMessage(e, 'Vérifie le schéma de sortie JSON.')
+    }
 }
 
 function onToggleSystemTool(checked: boolean, type: ModelToolType) {
@@ -88,6 +133,25 @@ function attachMcp() {
                 class="w-full"
                 placeholder="Décris le rôle et le comportement attendus de l’agent."
             />
+        </div>
+
+        <div class="p-5 border-b border-neutral-900 space-y-2">
+            <label for="agent-output-schema" class="block font-display text-xs font-medium">
+                Schéma de sortie (JSON Schema, optionnel)
+            </label>
+            <p class="font-mono text-[10px] text-neutral-500">
+                Défini pour demander une réponse JSON structurée; laisse vide pour une réponse libre.
+            </p>
+            <UTextarea
+                id="agent-output-schema"
+                v-model="outputSchemaJson"
+                :rows="7"
+                class="w-full font-mono"
+                placeholder='{"type":"object","properties":{},"required":[]}'
+            />
+            <p v-if="outputSchemaError" class="font-mono text-xs text-red-600">
+                {{ outputSchemaError }}
+            </p>
         </div>
 
         <div class="p-5 border-b border-neutral-900 space-y-3">
@@ -174,7 +238,7 @@ function attachMcp() {
                     label="Enregistrer"
                     :loading="saving"
                     :disabled="!isDirty"
-                    @click="emit('save', draft)"
+                    @click="save"
                 />
             </div>
         </div>

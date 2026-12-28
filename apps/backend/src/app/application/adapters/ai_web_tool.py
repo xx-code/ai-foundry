@@ -1,5 +1,5 @@
 from typing import Protocol
-from langchain_core.tools import BaseTool
+from langchain.tools import BaseTool
 
 
 class AiWebTool(Protocol):

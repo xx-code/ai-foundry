@@ -1,5 +1,6 @@
 import json
 import logging
+from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter
@@ -9,6 +10,7 @@ from starlette import status
 from app.api.dependencies import AgentServiceDep, CurrentUserIdDep
 from app.api.schemas.agent import (
     AddAgentToolRequest,
+    AgentTeamMemberResponse,
     AgentResponse,
     AgentRunResponse,
     AskAgentRequest,
@@ -92,6 +94,63 @@ def remove_tool(
     service: AgentServiceDep,
 ) -> None:
     service.remove_tool(agent_id, tool_id, user_id).get_or_throw()
+
+
+@router.get(
+    "/{agent_id}/tools/{tool_id}/functions",
+    response_model=ListResponse[dict[str, Any]],
+)
+def list_agent_tool_functions(
+    agent_id: UUID,
+    tool_id: UUID,
+    user_id: CurrentUserIdDep,
+    service: AgentServiceDep,
+) -> ListResponse[dict[str, Any]]:
+    functions = service.list_tool_functions(
+        tool_id,
+        agent_id,
+        UUID(user_id),
+    ).get_or_throw()
+    return ListResponse(items=functions.items, total=functions.total)
+
+
+@router.put(
+    "/{agent_id}/sub-agents/{sub_agent_id}",
+    status_code=status.HTTP_201_CREATED,
+)
+def add_sub_agent(
+    agent_id: UUID,
+    sub_agent_id: UUID,
+    user_id: CurrentUserIdDep,
+    service: AgentServiceDep,
+) -> None:
+    service.add_sub_agent(agent_id, sub_agent_id, UUID(user_id)).get_or_throw()
+
+
+@router.delete("/{agent_id}/sub-agents/{sub_agent_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_sub_agent(
+    agent_id: UUID,
+    sub_agent_id: UUID,
+    user_id: CurrentUserIdDep,
+    service: AgentServiceDep,
+) -> None:
+    service.remove_sub_agent(agent_id, sub_agent_id, UUID(user_id)).get_or_throw()
+
+
+@router.get(
+    "/{agent_id}/team",
+    response_model=ListResponse[AgentTeamMemberResponse],
+)
+def get_agent_team(
+    agent_id: UUID,
+    user_id: CurrentUserIdDep,
+    service: AgentServiceDep,
+) -> ListResponse[AgentTeamMemberResponse]:
+    team = service.display_agent_team(agent_id, UUID(user_id)).get_or_throw()
+    return ListResponse(
+        items=[AgentTeamMemberResponse.from_service(member) for member in team.items],
+        total=team.total,
+    )
 
 
 @router.get("/{agent_id}/playbooks", response_model=ListResponse[AgentPlaybookResponse])

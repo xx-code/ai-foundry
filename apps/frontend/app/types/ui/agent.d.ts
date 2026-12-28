@@ -13,7 +13,21 @@ export interface Agent {
     modelId: string
     modelName: string
     instruction: string
+    allowedTools: string[] | null
+    outputSchema: Record<string, unknown> | null
     tools: AgentTool[]
+}
+
+export interface AgentToolFunction {
+    name: string
+    description?: string | null
+    inputSchema?: Record<string, unknown>
+}
+
+export interface AgentTeamMember {
+    parentAgentId: string
+    agentId: string
+    name: string
 }
 
 export interface AgentTableItem {
@@ -27,6 +41,8 @@ export interface AgentDraft {
     name: string
     modelId: string
     instruction: string
+    allowedTools?: string[] | null
+    outputSchema?: Record<string, unknown> | null
 }
 
 export interface AskAgent {

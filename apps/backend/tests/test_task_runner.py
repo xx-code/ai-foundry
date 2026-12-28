@@ -4,7 +4,7 @@ import pytest
 from langchain.messages import AIMessage
 
 from app.application.adapters.runners import ExecutionResult
-from app.application.services.agent import AgentService
+from app.application.services.agents.agent import AgentService
 from app.domain.entities.task import Task
 from app.domain.exception import ValidationException
 from app.infra.runners.task_runner import AgentTaskRunner
@@ -42,13 +42,16 @@ def _agent_service_with_fake_prepare(result: dict) -> AgentService:
 
     class FakeAgent:
         def invoke(self, payload, context=None):
+            assert payload
+            assert context is not None
             return result
 
     def fake_prepare(ask, response_format=None):
+        assert ask.agent_id
         assert response_format is not None
         return FakeAgent(), [], {"messages": []}, {"agent_id": str(ask.agent_id)}
 
-    service._prepare_agent = fake_prepare  # type: ignore[method-assign]
+    setattr(service, "_prepare_agent", fake_prepare)
     return service
 
 
@@ -78,13 +81,16 @@ def test_run_task_unwraps_langchain_style_output_schema():
 
     class FakeAgent:
         def invoke(self, payload, context=None):
+            assert payload
+            assert context is not None
             return {"structured_response": {"answer": 4}}
 
     def fake_prepare(ask, response_format=None):
+        assert ask.agent_id
         captured["schema"] = response_format.schema  # type: ignore
         return FakeAgent(), [], {"messages": []}, {"agent_id": str(ask.agent_id)}
 
-    service._prepare_agent = fake_prepare  # type: ignore[method-assign]
+    setattr(service, "_prepare_agent", fake_prepare)
     task = _task_from_schema({"name": "Answer", "schema": SCHEMA})
 
     assert service.run_task(task).get_or_throw() == {"answer": 4}

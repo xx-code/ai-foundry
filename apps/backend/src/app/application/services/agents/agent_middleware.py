@@ -12,14 +12,22 @@ Prompt bodies and playbook markdown are intentionally never logged.
 
 import logging
 import time
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
-from langchain.agents.middleware import AgentMiddleware, AgentState
-from langchain.messages import SystemMessage
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    AgentState,
+    ModelRequest,
+    ModelResponse,
+    ToolCallRequest,
+)
+from langchain.messages import SystemMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from langgraph.runtime import Runtime
+from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from app.domain.entities.agent_playbook import AgenPlaybook
@@ -305,3 +313,95 @@ class LoggingMiddleware(AgentMiddleware):
         self, state: AgentState[Any], runtime: Runtime[Any]
     ) -> dict[str, Any] | None:
         return self.after_model(state, runtime)
+
+
+class SelectToolMiddleware(AgentMiddleware):
+    """Expose and execute only tools named in the agent's allowlist."""
+
+    def __init__(self, allowed_tools: list[str] | None) -> None:
+        self._allowed_tools = (
+            frozenset(allowed_tools) if allowed_tools is not None else None
+        )
+
+    @staticmethod
+    def _tool_name(tool: Any) -> str | None:
+        if isinstance(tool, dict):
+            name = tool.get("name")
+            if isinstance(name, str):
+                return name
+            function = tool.get("function")
+            if isinstance(function, Mapping):
+                name = function.get("name")
+                return name if isinstance(name, str) else None
+            return None
+
+        name = getattr(tool, "name", None)
+        return name if isinstance(name, str) else None
+
+    def _filter_request(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
+        if self._allowed_tools is None:
+            return request
+
+        tools = [
+            tool
+            for tool in request.tools or []
+            if self._tool_name(tool) in self._allowed_tools
+        ]
+        return request.override(tools=tools)
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
+    ) -> ModelResponse[Any]:
+        return handler(self._filter_request(request))
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        return await handler(self._filter_request(request))
+
+    def _rejected_tool_response(self, request: ToolCallRequest) -> ToolMessage:
+        tool = request.tool
+        if tool is None:
+            raise ValueError("Cannot reject a tool call without a resolved tool.")
+
+        tool_call_id = request.tool_call.get("id")
+        if tool_call_id is None:
+            raise ValueError("Cannot reject a tool call without an id.")
+
+        return ToolMessage(
+            content=f"Tool '{tool.name}' is not allowed for this agent.",
+            name=tool.name,
+            tool_call_id=tool_call_id,
+            status="error",
+        )
+
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
+    ) -> ToolMessage | Command[Any]:
+        if (
+            self._allowed_tools is not None
+            and request.tool is not None
+            and request.tool.name not in self._allowed_tools
+        ):
+            return self._rejected_tool_response(request)
+        return handler(request)
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        if (
+            self._allowed_tools is not None
+            and request.tool is not None
+            and request.tool.name not in self._allowed_tools
+        ):
+            return self._rejected_tool_response(request)
+
+        return await handler(request)

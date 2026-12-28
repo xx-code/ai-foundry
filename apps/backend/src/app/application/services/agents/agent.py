@@ -4,10 +4,14 @@ from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.application.adapters.agent_hierarchy import AgentHierarchyAdapter
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
+from app.application.adapters.dto.agent_hierarchy import AgentHierarchyDto
+from app.application.adapters.dto.tool import Tool
 from app.application.services.ai_provider_key import AiProviderKeyService
 from app.application.services.ai_tool import AiToolService
 from app.application.services.dto.ai_tool import ToolSelectionDto
+from app.application.services.agents.agent_tool import SubAgentTool
 from app.domain.entities.playbook import Playbook
 from app.domain.entities.task import Task
 from app.domain.enums.model_reasoning import ModelReasoning
@@ -45,9 +49,10 @@ from app.domain.queries.condition import Condition
 from app.domain.queries.query import Query
 from app.domain.repositories.repository import Repository
 from app.domain.repositories.unit_of_work import UnitOfWork
-from app.application.services.agent_middleware import (
+from app.application.services.agents.agent_middleware import (
     LoggingMiddleware,
     PlaybookMiddleware,
+    SelectToolMiddleware,
     clear_run_context,
     set_run_context,
 )
@@ -70,6 +75,7 @@ class AgentService:
             ai_tool_service: AiToolService,
             ai_provider_key_service: AiProviderKeyService,
             chat_session: ChatTemporalSession,
+            agent_hierarchy_adapter: AgentHierarchyAdapter,
             uow: UnitOfWork) -> None:
         self._user_repo = user_repo
         self._agent_repo = agent_repo
@@ -82,14 +88,17 @@ class AgentService:
         self._ai_provider_key_service = ai_provider_key_service
         self._playbook_repo = playbook_repo
         self._agent_playbook_repo = agent_playbook_repo
+        self._agent_hierarchy_adp = agent_hierarchy_adapter
         self._uow = uow
 
-    def _get_owned_agent(self, agent_id: UUID, user_id: UUID) -> Agent:
+    def _get_owned_agent(self, agent_id: UUID, user_id: UUID, is_sub_agent: bool = False) -> Agent:
         agent = self._agent_repo.get(agent_id)
         if agent is None:
-            raise NotFoundException("AGENT_NOT_FOUND", "agent est introuvable")
+            raise NotFoundException(
+                "SUB_AGENT_NOT_FOUND" if is_sub_agent else "AGENT_NOT_FOUND",
+                "agent est introuvable")
         if agent.user_id != user_id:
-            raise ForbiddenException("AGENT_USER_FORBIDDEN")
+            raise ForbiddenException("SUB_AGENT_USER_FORBIDDEN" if is_sub_agent else "AGENT_USER_FORBIDDEN")
         return agent
 
     def get_agent(self, agent_id: str, user_id: str | None = None) -> Result[AgentDto]:
@@ -172,7 +181,14 @@ class AgentService:
                 raise NotFoundException(
                     "MODEL_NOT_FOUND", "le model est introuvable")
 
-            new_agent = Agent(user_id, input.name, model.id, input.instruction)
+            self._validate_agent_output_schema(input.output_schema)
+            new_agent = Agent(
+                user_id,
+                input.name,
+                model.id,
+                input.instruction,
+                output_schema=input.output_schema,
+            )
 
             self._agent_repo.create(new_agent)
             self._uow.commit()
@@ -200,7 +216,15 @@ class AgentService:
             if input.name is not None:
                 agent.set_name(input.name)
 
-            agent.set_instruction(input.instruction)
+            # verify if tool exit and update to allowed tool
+            if input.allowed_tools_provided or input.allowed_tools is not None:
+                agent.set_allowed_tools(input.allowed_tools)
+
+            if input.instruction_provided or input.instruction is not None:
+                agent.set_instruction(input.instruction)
+            if input.output_schema_provided or input.output_schema is not None:
+                self._validate_agent_output_schema(input.output_schema)
+                agent.set_output_schema(input.output_schema)
 
             if input.model_id is not None:
                 model = self._model_repo.get(UUID(input.model_id))
@@ -316,7 +340,7 @@ class AgentService:
 
             return Result.success(None)
         except Exception as e:
-            return Result.fail(e)
+            return Result.fail(e) 
 
     def add_playbook(self, input: AddAgentPlaybookDto) -> Result[None]:
         try:
@@ -379,6 +403,99 @@ class AgentService:
         except Exception as e:
             return Result.fail(e)
 
+    def add_sub_agent(self, agent_id: UUID, sub_agent_id: UUID, user_id: UUID) -> Result[None]:
+        try:
+            agent = self._get_owned_agent(agent_id, user_id)
+            self._get_owned_agent(sub_agent_id, user_id, True)
+
+            if self._would_create_sub_agent_cycle(agent_id, sub_agent_id):
+                raise ValidationException("SUB_AGENT_CYCLE", "la relation creerait un cycle")
+
+            agent.add_sub_agent_id(sub_agent_id)
+            self._agent_repo.update(agent)
+            self._uow.commit()
+
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def _would_create_sub_agent_cycle(self, agent_id: UUID, sub_agent_id: UUID) -> bool:
+        pending = [sub_agent_id]
+        visited: set[UUID] = set()
+        while pending:
+            current_id = pending.pop()
+            if current_id == agent_id:
+                return True
+            if current_id in visited:
+                continue
+            visited.add(current_id)
+            current = self._agent_repo.get(current_id)
+            if current is not None:
+                pending.extend(current.sub_agent_ids)
+        return False
+
+    def remove_sub_agent(self, agent_id: UUID, sub_agent_id: UUID, user_id: UUID) -> Result[None]:
+        try:
+            agent = self._get_owned_agent(agent_id, user_id)
+            self._get_owned_agent(sub_agent_id, user_id, True)
+
+            agent.remove_sub_agent_id(sub_agent_id)
+            self._agent_repo.update(agent)
+            self._uow.commit()
+
+            return Result.success(None)
+        except Exception as e:
+            return Result.fail(e)
+
+    def display_agent_team(self, agent_id: UUID, user_id: UUID) -> Result[ListDto[AgentHierarchyDto]]:
+        try:
+            self._get_owned_agent(agent_id, user_id)
+            result = self._agent_hierarchy_adp.list(agent_id)
+            return Result.success(ListDto(result, len(result)))
+        except Exception as e:
+            return Result.fail(e)
+
+    def list_tool_functions(
+        self,
+        tool_id: UUID,
+        agent_id: UUID,
+        user_id: UUID,
+    ) -> Result[ListDto[dict[str, Any]]]:
+        try:
+            agent = self._get_owned_agent(agent_id, user_id)
+            agent_tool = self._agent_tool_repo.get(tool_id)
+            if agent_tool is None:
+                raise NotFoundException("AGENT_TOOL_NOT_FOUND", "mcp tool est introuvable")
+            if agent_tool.agent_id != agent_id:
+                raise ForbiddenException("AGENT_TOOL_AGENT_FORBIDDEN")
+
+            if agent_tool.tool_type == AiToolType.MCP_SERVER:
+                self._user_mcp_service.get_user_mcp_server(
+                    agent_tool.tool_id,
+                    str(agent.user_id),
+                ).get_or_throw()
+            tools = self._ai_tool_service.list_tools(
+                selections=[
+                    ToolSelectionDto(agent_tool.tool_id, agent_tool.tool_type)
+                ]
+            ).get_or_throw()
+            if not tools:
+                raise NotFoundException("AGENT_TOOL_FUNCTIONS_NOT_FOUND", "le catalogue d'outils est indisponible")
+
+            catalog: list[dict[str, Any]] = []
+            for tool in tools:
+                if isinstance(tool, Tool):
+                    catalog.extend(tool.list_tool())
+                else:
+                    catalog.append({
+                        "name": tool.name,
+                        "description": tool.description,
+                    })
+            return Result.success(ListDto(items=catalog, total=len(catalog)))
+
+        except Exception as e:
+            return Result.fail(e)
+
     def get_agent_playbooks(self, agent_id: UUID, user_id: UUID) -> Result[ListDto[AgentPlaybookDto]]:
         try:
             self._get_owned_agent(agent_id, user_id)
@@ -407,7 +524,17 @@ class AgentService:
         except Exception as e:
             return Result.fail(e)
 
-    def _prepare_agent(self, ask: AskAgentDto, response_format: Any = None):
+    def _prepare_agent(
+        self,
+        ask: AskAgentDto,
+        response_format: Any = None,
+        agent_path: tuple[UUID, ...] | None = None,
+    ):
+        if agent_path is None:
+            agent_path = (ask.agent_id,)
+        elif not agent_path or agent_path[-1] != ask.agent_id:
+            raise ValidationException("SUB_AGENT_PATH_INVALID", "chemin des sous-agents invalide")
+
         run_context = {
             "agent_id": str(ask.agent_id),
             "session_id": ask.session_id,
@@ -415,12 +542,70 @@ class AgentService:
         }
         set_run_context(**run_context)
         history = self._chat_session.get_conversation_session(ask.session_id)
+        agent_entity = self._agent_repo.get(ask.agent_id)
+        if agent_entity is None:
+            raise NotFoundException("AGENT_NOT_FOUND", "agent est introuvable")
+        if response_format is None:
+            response_format = self._agent_response_format(agent_entity.output_schema)
+        else:
+            self._validate_agent_output_schema(agent_entity.output_schema)
         agent_info = self.get_agent(str(ask.agent_id)).get_or_throw()
         provider_key = self._ai_provider_key_service.get_api_key(
             str(agent_info.provider_key_id)).get_or_throw()
         tools = self._ai_tool_service.list_tools([
             ToolSelectionDto(tool_id=tool.tool_id, tool_type=tool.tool_type) for tool in agent_info.tools
         ]).get_or_throw()
+        sub_agents: list[Agent] = []
+        for sub_agent_id in agent_entity.sub_agent_ids:
+            if sub_agent_id in agent_path:
+                trace_logger.warning(
+                    "agent.subagent.cycle_skipped",
+                    extra={
+                        "event": "agent.subagent.cycle_skipped",
+                        "agent_id": str(agent_entity.id),
+                        "sub_agent_id": str(sub_agent_id),
+                    },
+                )
+                continue
+            sub_agent = self._agent_repo.get(sub_agent_id)
+            if sub_agent is None or sub_agent.user_id != agent_entity.user_id:
+                trace_logger.warning(
+                    "agent.subagent.unavailable",
+                    extra={
+                        "event": "agent.subagent.unavailable",
+                        "agent_id": str(agent_entity.id),
+                        "sub_agent_id": str(sub_agent_id),
+                    },
+                )
+                continue
+            sub_agents.append(sub_agent)
+
+        if sub_agents:
+            def prepare_sub_agent(
+                sub_ask: AskAgentDto,
+                sub_response_format: Any = None,
+            ):
+                if sub_ask.agent_id in agent_path:
+                    raise ValidationException(
+                        "SUB_AGENT_CYCLE",
+                        "une boucle de sous-agents a ete detectee",
+                    )
+                return self._prepare_agent(
+                    sub_ask,
+                    sub_response_format,
+                    (*agent_path, sub_ask.agent_id),
+                )
+
+            tools.append(
+                SubAgentTool(
+                    agent_repo=self._agent_repo,
+                    user_id=agent_entity.user_id,
+                    sub_agents=sub_agents,
+                    session_id=ask.session_id,
+                    parent_run_context=run_context,
+                    call_prepare_agent=prepare_sub_agent,
+                )
+            )
 
         reasoning = agent_info.model_params.reasoning
         model = init_chat_model(
@@ -438,6 +623,7 @@ class AgentService:
             tools=tools,
             response_format=response_format,
             middleware=[
+                SelectToolMiddleware(agent_entity.allowed_tools),
                 ToolRetryMiddleware(
                     max_retries=3,
                     backoff_factor=2.0,
@@ -484,6 +670,83 @@ class AgentService:
         return ""
 
     @staticmethod
+    def _validate_agent_output_schema(output_schema: dict | None) -> dict | None:
+        if output_schema is None:
+            return None
+        if not isinstance(output_schema, dict):
+            raise ValidationException(
+                "AGENT_OUTPUT_SCHEMA_INVALID",
+                "output_schema doit etre un objet JSON",
+            )
+        schema = unwrap_output_schema(output_schema)
+        if not isinstance(schema, dict) or schema.get("type") != "object":
+            raise ValidationException(
+                "AGENT_OUTPUT_SCHEMA_INVALID",
+                "output_schema doit etre un JSON Schema de type object",
+            )
+        try:
+            Draft202012Validator.check_schema(schema)
+        except JsonSchemaValidationError as e:
+            raise ValidationException(
+                "AGENT_OUTPUT_SCHEMA_INVALID",
+                f"output_schema invalide: {e.message}",
+            ) from e
+        return schema
+
+    @classmethod
+    def _agent_response_format(cls, output_schema: dict | None) -> ToolStrategy | None:
+        schema = cls._validate_agent_output_schema(output_schema)
+        if schema is None:
+            return None
+        strategy_schema = schema
+        if (
+            output_schema is not None
+            and "name" in output_schema
+            and "schema" in output_schema
+            and "type" not in output_schema
+        ):
+            strategy_schema = {
+                **schema,
+                "title": schema.get("title") or output_schema["name"],
+            }
+        return ToolStrategy(strategy_schema)
+
+    @staticmethod
+    def _normalize_agent_output(value: Any, schema: dict) -> dict:
+        if isinstance(value, BaseModel):
+            value = value.model_dump()
+        if not isinstance(value, dict):
+            raise ValidationException(
+                "AGENT_OUTPUT_INVALID",
+                "La sortie de l'agent n'est pas un objet JSON",
+            )
+        try:
+            Draft202012Validator(schema).validate(value)
+        except JsonSchemaValidationError as e:
+            raise ValidationException(
+                "AGENT_OUTPUT_SCHEMA_MISMATCH",
+                f"Sortie invalide selon output_schema: {e.message}",
+            ) from e
+        return value
+
+    def _extract_agent_output(self, result: dict[str, Any], schema: dict) -> dict:
+        structured = result.get("structured_response")
+        if structured is None:
+            last_ai = next(
+                (message for message in reversed(result.get("messages", [])) if isinstance(message, AIMessage)),
+                None,
+            )
+            content = self._extract_text(last_ai.content) if last_ai else ""
+            try:
+                structured = json.loads(content)
+            except json.JSONDecodeError as e:
+                raise ValidationException(
+                    "AGENT_OUTPUT_INVALID",
+                    "La sortie structuree est absente et le texte de l'agent n'est pas du JSON",
+                ) from e
+        return self._normalize_agent_output(structured, schema)
+
+    @staticmethod
     def _tool_usage_from_messages(messages: list[Any]) -> list[dict[str, Any]]:
         calls_by_id: dict[str, dict[str, Any]] = {}
         tool_usage: list[dict[str, Any]] = []
@@ -514,20 +777,28 @@ class AgentService:
 
     def run_agent(self, ask: AskAgentDto) -> Result[ChatModelDto]:
         try:
+            agent_entity = self._agent_repo.get(ask.agent_id)
+            if agent_entity is None:
+                raise NotFoundException("AGENT_NOT_FOUND", "agent est introuvable")
+            output_schema = self._validate_agent_output_schema(agent_entity.output_schema)
             agent, history, payload, run_context = self._prepare_agent(ask)
 
             result = agent.invoke(payload, context=run_context)  # type: ignore
 
             messages = result.get("messages", [])
             last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
-            content = last_ai.content if last_ai else ""
+            response: Any = last_ai.content if last_ai else ""
+            history_content = response
+            if output_schema is not None:
+                response = self._extract_agent_output(result, output_schema)
+                history_content = json.dumps(response, ensure_ascii=False)
             usage = getattr(last_ai, "usage_metadata", None) if last_ai else None
 
-            history.append(AIMessage(content=content))
+            history.append(AIMessage(content=history_content))
             session_id = self._chat_session.save_session(ask.session_id, history)
 
             return Result.success(ChatModelDto(
-                response=content,
+                response=response,
                 session_id=session_id,
                 usage_info=usage,
                 tool_usage=self._tool_usage_from_messages(messages)
@@ -624,7 +895,44 @@ class AgentService:
             clear_run_context()
 
     def run_agent_stream(self, ask: AskAgentDto) -> Iterator[ChatModelDto]:
-        agent, history, payload, run_context = self._prepare_agent(ask)
+        agent_entity = self._agent_repo.get(ask.agent_id)
+        if agent_entity is None:
+            raise NotFoundException("AGENT_NOT_FOUND", "agent est introuvable")
+        output_schema = self._validate_agent_output_schema(agent_entity.output_schema)
+        try:
+            agent, history, payload, run_context = self._prepare_agent(ask)
+        except Exception:
+            clear_run_context()
+            raise
+        if output_schema is not None:
+            try:
+                result = agent.invoke(payload, context=run_context)  # type: ignore
+                messages = result.get("messages", [])
+                last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+                response = self._extract_agent_output(result, output_schema)
+                history.append(AIMessage(content=json.dumps(response, ensure_ascii=False)))
+                session_id = self._chat_session.save_session(ask.session_id, history)
+                yield ChatModelDto(
+                    response=response,
+                    session_id=session_id,
+                    usage_info=getattr(last_ai, "usage_metadata", None) if last_ai else None,
+                    tool_usage=self._tool_usage_from_messages(messages) or None,
+                )
+            except Exception:
+                trace_logger.exception(
+                    "agent.run.failed",
+                    extra={
+                        "event": "agent.run.failed",
+                        "agent_id": str(ask.agent_id),
+                        "session_id": ask.session_id,
+                        "run_id": run_context["run_id"],
+                    },
+                )
+                raise
+            finally:
+                clear_run_context()
+            return
+
         full_text_parts: list[str] = []
         pending_tool_chunks: dict[int | str, AIMessageChunk] = {}
         tool_calls_by_id: dict[str, dict[str, Any]] = {}
@@ -632,7 +940,7 @@ class AgentService:
         usage = None
 
         try:
-            for chunk, _metadata in agent.stream(payload, stream_mode="messages", context=run_context):  # type: ignore
+            for chunk, _ in agent.stream(payload, stream_mode="messages", context=run_context):  # type: ignore
                 if isinstance(chunk, ToolMessage):
                     call = tool_calls_by_id.pop(chunk.tool_call_id, None)
                     if call is None:

@@ -1,7 +1,6 @@
 from collections.abc import Callable
 
-from langchain_core.tools import BaseTool
-
+from app.application.adapters.dto.tool import Tool
 from app.application.adapters.ai_code_interpretor_tool import AiCodeInterpretorTool
 from app.application.adapters.ai_web_tool import AiWebTool
 from app.application.adapters.mcp_client_tool import McpClientTool
@@ -10,6 +9,7 @@ from app.application.services.dto.base import Result
 from app.application.services.user_mcp_tool import UserMcpToolServerService
 from app.domain.enums.ai_tool import AiToolType
 from app.domain.exception import NotFoundException
+from langchain_core.tools import BaseTool
 
 
 class AiToolService:
@@ -25,7 +25,7 @@ class AiToolService:
         self._user_mcp_service = user_mcp_service
         self._mcp_client_tools = mcp_client_tools
 
-    def _fetch_mcp_tool(self, id: str) -> BaseTool:
+    def _fetch_mcp_tool(self, id: str) -> Tool:
         user_mcp = self._user_mcp_service.get_user_mcp_server(
             id).get_or_throw()
 

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@nuxt/ui": "^4.11.3",
+    "@xyflow/vue": "^2.1.0",
     "nuxt": "^4.5.2",
     "oidc-client-ts": "^3.5.0",
     "tailwindcss": "^4.3.3",

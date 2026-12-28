@@ -12,6 +12,7 @@ watch(agentId, refresh)
 const tabs = computed(() => [
     { label: 'Configuration', to: `/agents/${agentId.value}` },
     { label: 'Playbooks', to: `/agents/${agentId.value}/playbooks` },
+    { label: 'Équipe', to: `/agents/${agentId.value}/team` },
     { label: 'Playground', to: `/agents/${agentId.value}/playground` }
 ])
 </script>

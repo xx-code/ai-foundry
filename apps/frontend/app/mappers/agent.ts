@@ -3,7 +3,9 @@ import type { ListResponse } from "~/types/api"
 import type {
     AddAgentToolRequest,
     AgentResponse,
+    AgentTeamMemberResponse,
     AgentRunResponse,
+    AgentToolFunctionResponse,
     AskAgentRequest,
     CreateAgentRequest,
     UpdateAgentRequest,
@@ -12,6 +14,8 @@ import type { List } from "~/types/ui"
 import type {
     Agent,
     AgentDraft,
+    AgentTeamMember,
+    AgentToolFunction,
     AgentRun,
     AgentTableItem,
     AskAgent,
@@ -24,12 +28,30 @@ export function toAgent(data: AgentResponse): Agent {
         modelId: data.model_id,
         modelName: data.model_name,
         instruction: data.instruction ?? '',
+        allowedTools: data.allowed_tools ?? null,
+        outputSchema: data.output_schema ?? null,
         tools: (data.tools ?? []).map((tool) => ({
             id: tool.id,
             toolId: tool.tool_id,
             name: tool.name,
             toolType: tool.tool_type,
         })),
+    }
+}
+
+export function toAgentTeamMember(data: AgentTeamMemberResponse): AgentTeamMember {
+    return {
+        parentAgentId: data.parent_agent_id,
+        agentId: data.agent_id,
+        name: data.name,
+    }
+}
+
+export function toAgentToolFunction(data: AgentToolFunctionResponse): AgentToolFunction {
+    return {
+        name: data.name,
+        description: data.description,
+        inputSchema: data.inputSchema,
     }
 }
 
@@ -54,6 +76,7 @@ export function toCreateAgentRequest(draft: AgentDraft): CreateAgentRequest {
         name: draft.name,
         model_id: draft.modelId,
         instruction: draft.instruction,
+        output_schema: draft.outputSchema,
     }
 }
 
@@ -62,6 +85,8 @@ export function toUpdateAgentRequest(draft: AgentDraft): UpdateAgentRequest {
         name: draft.name,
         model_id: draft.modelId,
         instruction: draft.instruction,
+        allowed_tools: draft.allowedTools,
+        output_schema: draft.outputSchema,
     }
 }
 
