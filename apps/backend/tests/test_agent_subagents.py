@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.tools import ToolException
+from langchain_core.tools import Tool as LangChainTool
 
 from app.application.adapters.chat_temporal_session import ChatTemporalSession
 from app.application.adapters.mcp_client_tool import McpClientTool
@@ -218,6 +219,32 @@ def test_subagent_tool_delegates_only_to_configured_agent():
         tool._run(uuid4(), "Not allowed")
 
 
+def test_subagent_tool_returns_structured_child_response_as_json():
+    user_id = uuid4()
+    child = _agent(user_id)
+
+    class _CompiledAgent:
+        def invoke(self, payload, *, context):
+            return {"structured_response": {"answer": 42}, "messages": []}
+
+    tool = SubAgentTool(
+        agent_repo=_repository([child]),
+        user_id=user_id,
+        sub_agents=[child],
+        session_id="parent-session",
+        parent_run_context={
+            "agent_id": str(uuid4()),
+            "session_id": "parent-session",
+            "run_id": "parent-run",
+        },
+        call_prepare_agent=lambda ask, response_format: (_CompiledAgent(), [], {}, {}),
+    )
+
+    response = tool.invoke({"sub_agent_id": str(child.id), "task": "Return an answer"})
+
+    assert response == '{"answer": 42}'
+
+
 def test_mcp_tool_catalog_is_exposed_and_scoped_to_its_agent():
     user_id = uuid4()
     agent = _agent(user_id)
@@ -267,7 +294,7 @@ def test_mcp_tool_catalog_is_exposed_and_scoped_to_its_agent():
         ai_tool_service=_AiToolService(),
     )
 
-    catalog = service.list_tool_function_mcp(
+    catalog = service.list_tool_functions(
         association.id,
         agent.id,
         user_id,
@@ -275,3 +302,45 @@ def test_mcp_tool_catalog_is_exposed_and_scoped_to_its_agent():
 
     assert catalog.total == 1
     assert catalog.items[0]["name"] == "echo"
+
+
+def test_system_tool_catalog_is_available_for_allowlist_selection():
+    user_id = uuid4()
+    agent = _agent(user_id)
+    association = AgentTool(
+        agent_id=agent.id,
+        tool_id=AiToolType.WEB_SEARCH.value,
+        tool_type=AiToolType.WEB_SEARCH,
+    )
+
+    class _AgentToolRepository:
+        def get(self, tool_id: UUID) -> AgentTool | None:
+            return association if tool_id == association.id else None
+
+    class _AiToolService(AiToolService):
+        def __init__(self) -> None:
+            pass
+
+        def list_tools(self, selections: list[ToolSelectionDto]) -> Result[list[BaseTool]]:
+            assert selections[0].tool_type == AiToolType.WEB_SEARCH
+            return Result.success([
+                LangChainTool.from_function(
+                    func=lambda query: query,
+                    name="web_search",
+                    description="Search the web.",
+                )
+            ])
+
+    service = _service(
+        _repository([agent]),
+        agent_tool_repo=cast(Repository[AgentTool], _AgentToolRepository()),
+        ai_tool_service=_AiToolService(),
+    )
+
+    catalog = service.list_tool_functions(
+        association.id,
+        agent.id,
+        user_id,
+    ).get_or_throw()
+
+    assert catalog.items == [{"name": "web_search", "description": "Search the web."}]

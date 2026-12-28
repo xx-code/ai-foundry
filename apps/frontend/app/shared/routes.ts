@@ -207,6 +207,26 @@ export const API_ROUTES = {
             apiPath: '/agents/:id/tool/:tool_id',
             method: 'DELETE'
         },
+        TOOL_FUNCTIONS: {
+            serverPath: '/api/agents/:id/tools/:tool_id/functions',
+            apiPath: '/agents/:id/tools/:tool_id/functions',
+            method: 'GET'
+        },
+        TEAM: {
+            serverPath: '/api/agents/:id/team',
+            apiPath: '/agents/:id/team',
+            method: 'GET'
+        },
+        ADD_SUB_AGENT: {
+            serverPath: '/api/agents/:id/sub-agents/:sub_agent_id',
+            apiPath: '/agents/:id/sub-agents/:sub_agent_id',
+            method: 'PUT'
+        },
+        REMOVE_SUB_AGENT: {
+            serverPath: '/api/agents/:id/sub-agents/:sub_agent_id',
+            apiPath: '/agents/:id/sub-agents/:sub_agent_id',
+            method: 'DELETE'
+        },
         PLAYBOOKS: {
             serverPath: '/api/agents/:id/playbooks',
             apiPath: '/agents/:id/playbooks',

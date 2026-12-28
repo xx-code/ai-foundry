@@ -100,13 +100,13 @@ def remove_tool(
     "/{agent_id}/tools/{tool_id}/functions",
     response_model=ListResponse[dict[str, Any]],
 )
-def list_mcp_tool_functions(
+def list_agent_tool_functions(
     agent_id: UUID,
     tool_id: UUID,
     user_id: CurrentUserIdDep,
     service: AgentServiceDep,
 ) -> ListResponse[dict[str, Any]]:
-    functions = service.list_tool_function_mcp(
+    functions = service.list_tool_functions(
         tool_id,
         agent_id,
         UUID(user_id),

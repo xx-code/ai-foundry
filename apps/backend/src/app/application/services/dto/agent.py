@@ -35,6 +35,9 @@ class UpdateAgentDto:
     allowed_tools: list[str] | None
     instruction: str | None
     allowed_tools_provided: bool = False
+    output_schema: dict | None = None
+    output_schema_provided: bool = False
+    instruction_provided: bool = False
 
 
 @dataclass
@@ -43,6 +46,7 @@ class CreateAgentDto:
     name: str
     model_id: str
     instruction: str | None
+    output_schema: dict | None = None
 
 
 @dataclass
@@ -73,6 +77,7 @@ class AgentDto:
     model_params: ModelParams
     instruction: str
     allowed_tools: list[str] | None = None
+    output_schema: dict | None = None
     tools: list[AgentToolDto] = field(default_factory=list)
 
     @classmethod
@@ -96,6 +101,7 @@ class AgentDto:
                 if agent.allowed_tools is not None
                 else None
             ),
+            output_schema=agent.output_schema,
             tools=[
                 AgentToolDto.from_model(agent_tool, mcp_app_names)
                 for agent_tool in (agent_tools or [])

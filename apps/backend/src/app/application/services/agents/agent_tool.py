@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from typing import Any, TypeAlias
 from uuid import UUID, uuid4
@@ -96,6 +97,13 @@ class SubAgentTool(BaseTool):
         try:
             child_agent, _, payload, run_context = self._call_prepare_agent(ask, None)
             result = child_agent.invoke(payload, context=run_context)
+            structured = result.get("structured_response")
+            if isinstance(structured, BaseModel):
+                structured = structured.model_dump()
+            if isinstance(structured, (dict, list)):
+                response = json.dumps(structured, ensure_ascii=False)
+                if response.strip():
+                    return response
             messages = result.get("messages", [])
             last_ai = next(
                 (message for message in reversed(messages) if isinstance(message, AIMessage)),

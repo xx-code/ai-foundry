@@ -12,8 +12,10 @@ const { create } = useAgents()
 const form = ref<AgentDraft>({
     name: '',
     modelId: '',
-    instruction: ''
+    instruction: '',
+    outputSchema: null
 })
+const outputSchemaJson = ref('')
 
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -33,13 +35,27 @@ async function onSubmit() {
     loading.value = true
     error.value = null
     try {
-        const id = await create({ ...form.value, name: form.value.name.trim() })
+        const outputSchema = parseOutputSchema(outputSchemaJson.value)
+        const id = await create({
+            ...form.value,
+            name: form.value.name.trim(),
+            outputSchema
+        })
         emit('close', true, id)
     } catch (e) {
         error.value = getErrorMessage(e, 'Impossible de créer l’agent.')
     } finally {
         loading.value = false
     }
+}
+
+function parseOutputSchema(value: string): Record<string, unknown> | null {
+    if (!value.trim()) return null
+    const parsed: unknown = JSON.parse(value)
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Le schéma de sortie doit être un objet JSON.')
+    }
+    return parsed as Record<string, unknown>
 }
 
 function onCancel() {
@@ -75,6 +91,18 @@ function onCancel() {
                         class="w-full"
                         placeholder="Décris le rôle et les consignes de l’agent…"
                     />
+                </UFormField>
+
+                <UFormField label="Schéma de sortie (JSON Schema, optionnel)" name="outputSchema">
+                    <UTextarea
+                        v-model="outputSchemaJson"
+                        :rows="6"
+                        class="w-full font-mono"
+                        placeholder='{"type":"object","properties":{},"required":[]}'
+                    />
+                    <p class="mt-1 font-mono text-[10px] text-neutral-500">
+                        Défini pour demander une réponse JSON structurée; laisse vide pour une réponse libre.
+                    </p>
                 </UFormField>
 
                 <UAlert v-if="error" color="error" variant="soft" :title="error" />

@@ -1,8 +1,9 @@
-import { toAddAgentToolRequest, toAgent, toUpdateAgentRequest } from '~/mappers/agent'
+import { toAddAgentToolRequest, toAgent, toAgentToolFunction, toUpdateAgentRequest } from '~/mappers/agent'
 import { ModelToolType } from '~/shared/constants/model'
 import { API_ROUTES } from '~/shared/routes'
-import type { AgentResponse } from '~/types/api/agent'
-import type { Agent, AgentDraft } from '~/types/ui/agent'
+import type { ListResponse } from '~/types/api'
+import type { AgentResponse, AgentToolFunctionResponse } from '~/types/api/agent'
+import type { Agent, AgentDraft, AgentToolFunction } from '~/types/ui/agent'
 import { getErrorMessage } from '~/utils/error'
 
 export function useAgent(agentId: MaybeRefOrGetter<string>) {
@@ -80,7 +81,26 @@ export function useAgent(agentId: MaybeRefOrGetter<string>) {
         )
     }
 
-    return { agent, pending, error, actionError, refresh, update, remove, addTool, removeTool }
+    async function listToolFunctions(toolRowId: string): Promise<AgentToolFunction[]> {
+        const response = await ApiLinkBuilder
+            .route<ListResponse<AgentToolFunctionResponse>>(API_ROUTES.AGENT.TOOL_FUNCTIONS)
+            .params({ id: id.value, tool_id: toolRowId })
+            .execute()
+        return response.items.map(toAgentToolFunction)
+    }
+
+    return {
+        agent,
+        pending,
+        error,
+        actionError,
+        refresh,
+        update,
+        remove,
+        addTool,
+        removeTool,
+        listToolFunctions,
+    }
 }
 
 export type AgentContext = ReturnType<typeof useAgent>
