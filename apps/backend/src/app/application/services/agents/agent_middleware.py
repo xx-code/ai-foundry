@@ -14,7 +14,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, ClassVar
 from uuid import UUID
 
 from langchain.agents.middleware import (
@@ -74,6 +74,10 @@ class _LoadPlaybookArgs(BaseModel):
     )
 
 
+class _AllowlistExemptStructuredTool(StructuredTool):
+    allowlist_exempt: ClassVar[bool] = True
+
+
 class PlaybookMiddleware(AgentMiddleware):
     """Inject a catalog of available playbooks and expose an on-demand loader tool."""
 
@@ -87,7 +91,7 @@ class PlaybookMiddleware(AgentMiddleware):
         self._playbook_repo = playbook_repo
         self._agent_playbook_repo = agent_playbook_repo
         self.tools = [
-            StructuredTool.from_function(
+            _AllowlistExemptStructuredTool.from_function(
                 func=self._load_playbook,
                 coroutine=self._aload_playbook,
                 name="load_playbook",
@@ -338,6 +342,13 @@ class SelectToolMiddleware(AgentMiddleware):
         name = getattr(tool, "name", None)
         return name if isinstance(name, str) else None
 
+    def _is_allowed(self, tool: Any) -> bool:
+        if self._allowed_tools is None:
+            return True
+        if getattr(tool, "allowlist_exempt", False) is True:
+            return True
+        return self._tool_name(tool) in self._allowed_tools
+
     def _filter_request(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
         if self._allowed_tools is None:
             return request
@@ -345,7 +356,7 @@ class SelectToolMiddleware(AgentMiddleware):
         tools = [
             tool
             for tool in request.tools or []
-            if self._tool_name(tool) in self._allowed_tools
+            if self._is_allowed(tool)
         ]
         return request.override(tools=tools)
 
@@ -385,9 +396,8 @@ class SelectToolMiddleware(AgentMiddleware):
         handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
     ) -> ToolMessage | Command[Any]:
         if (
-            self._allowed_tools is not None
-            and request.tool is not None
-            and request.tool.name not in self._allowed_tools
+            request.tool is not None
+            and not self._is_allowed(request.tool)
         ):
             return self._rejected_tool_response(request)
         return handler(request)
@@ -398,9 +408,8 @@ class SelectToolMiddleware(AgentMiddleware):
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
         if (
-            self._allowed_tools is not None
-            and request.tool is not None
-            and request.tool.name not in self._allowed_tools
+            request.tool is not None
+            and not self._is_allowed(request.tool)
         ):
             return self._rejected_tool_response(request)
 
