@@ -176,6 +176,15 @@ def claim_next_trigger_run(
 
         session.merge(TriggerRunModel.from_domain(run))
         session.commit()
+        logger.info(
+            "Claimed trigger run %s (target_type=%s, target_id=%s, attempt=%s/%s, worker=%s)",
+            run.id,
+            run.target_type.value,
+            run.target_id,
+            run.attempt,
+            run.max_attempts,
+            worker_id,
+        )
         return ClaimedTriggerRun(run=run, task=task)
     except Exception:
         session.rollback()
@@ -274,6 +283,13 @@ def finalize_trigger_run(
 
         session.merge(TriggerRunModel.from_domain(run))
         session.commit()
+        logger.info(
+            "Trigger run %s finalized with status %s (attempt=%s/%s)",
+            run_id,
+            run.status.value,
+            run.attempt,
+            run.max_attempts,
+        )
         return True
     except Exception:
         session.rollback()
@@ -427,6 +443,7 @@ async def _main() -> None:
             signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop_event.set))
 
     worker_id = os.getenv("WORKER_ID") or f"{socket.gethostname()}-{os.getpid()}"
+    logger.info("Trigger worker %s started", worker_id)
     try:
         await run_worker_loop(
             stop_event=stop_event,

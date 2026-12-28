@@ -70,7 +70,8 @@ class _SuccessfulTaskRunner:
         return ExecutionResult(status="SUCCEEDED", output={"answer": 42})
 
 
-def test_worker_claims_executes_and_persists_success():
+def test_worker_claims_executes_and_persists_success(caplog):
+    caplog.set_level("INFO", logger="app.infra.run_worker")
     session_factory = _session_factory()
     run_id = _seed_run(session_factory)
 
@@ -92,6 +93,7 @@ def test_worker_claims_executes_and_persists_success():
         worker_id="worker-1",
         result=result,
     )
+    assert f"Trigger run {run_id} finalized with status SUCCEEDED" in caplog.text
 
     with session_factory() as session:
         run = session.get(TriggerRunModel, run_id)
