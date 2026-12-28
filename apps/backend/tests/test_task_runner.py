@@ -109,3 +109,25 @@ def test_task_runner_wraps_success_and_failure():
     assert failing.status == "FAILED"
     assert failing.output is None
     assert "TASK_OUTPUT_INVALID" in (failing.error or "")
+
+
+def test_task_runner_logs_truncated_output_preview(caplog):
+    caplog.set_level("INFO", logger="app.infra.runners.task_runner")
+    output = {"answer": "x" * 1500}
+    task = _task_from_schema(
+        {
+            "type": "object",
+            "properties": {"answer": {"type": "string"}},
+            "required": ["answer"],
+        }
+    )
+    runner = AgentTaskRunner(
+        _agent_service_with_fake_prepare({"structured_response": output})
+    )
+
+    result = runner.run(task)
+
+    assert result == ExecutionResult(status="SUCCEEDED", output=output)
+    assert "output_preview=" in caplog.text
+    assert "[truncated]" in caplog.text
+    assert "x" * 1500 not in caplog.text
