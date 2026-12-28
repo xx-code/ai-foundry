@@ -41,6 +41,7 @@ class AgentResponse(BaseModel):
     model_id: str
     model_name: str
     instruction: str
+    allowed_tools: list[str] | None = None
     tools: list[AgentToolResponse]
 
     @classmethod
@@ -51,6 +52,7 @@ class AgentResponse(BaseModel):
             model_id=dto.model_id,
             model_name=dto.model_name,
             instruction=dto.instruction,
+            allowed_tools=dto.allowed_tools,
             tools=[AgentToolResponse.from_service(tool) for tool in dto.tools],
         )
 
@@ -97,6 +99,7 @@ class UpdateAgentRequest(BaseModel):
             name=self.name,
             allowed_tools=self.allowed_tools,
             instruction=self.instruction,
+            allowed_tools_provided="allowed_tools" in self.model_fields_set,
         )
 
 

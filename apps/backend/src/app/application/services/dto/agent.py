@@ -34,6 +34,7 @@ class UpdateAgentDto:
     name: str | None
     allowed_tools: list[str] | None
     instruction: str | None
+    allowed_tools_provided: bool = False
 
 
 @dataclass
@@ -71,6 +72,7 @@ class AgentDto:
     provider_key_id: UUID
     model_params: ModelParams
     instruction: str
+    allowed_tools: list[str] | None = None
     tools: list[AgentToolDto] = field(default_factory=list)
 
     @classmethod
@@ -89,6 +91,11 @@ class AgentDto:
             model_params=model.params,
             provider_key_id=model.provider_key_id,
             instruction=agent.instruction if agent.instruction is not None else model.default_instruction,
+            allowed_tools=(
+                list(agent.allowed_tools)
+                if agent.allowed_tools is not None
+                else None
+            ),
             tools=[
                 AgentToolDto.from_model(agent_tool, mcp_app_names)
                 for agent_tool in (agent_tools or [])

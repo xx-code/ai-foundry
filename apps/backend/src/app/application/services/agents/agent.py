@@ -52,6 +52,7 @@ from app.domain.repositories.unit_of_work import UnitOfWork
 from app.application.services.agents.agent_middleware import (
     LoggingMiddleware,
     PlaybookMiddleware,
+    SelectToolMiddleware,
     clear_run_context,
     set_run_context,
 )
@@ -209,7 +210,7 @@ class AgentService:
                 agent.set_name(input.name)
 
             # verify if tool exit and update to allowed tool
-            if input.allowed_tools is not None:
+            if input.allowed_tools_provided or input.allowed_tools is not None:
                 agent.set_allowed_tools(input.allowed_tools)
 
             agent.set_instruction(input.instruction)
@@ -601,6 +602,7 @@ class AgentService:
             tools=tools,
             response_format=response_format,
             middleware=[
+                SelectToolMiddleware(agent_entity.allowed_tools),
                 ToolRetryMiddleware(
                     max_retries=3,
                     backoff_factor=2.0,

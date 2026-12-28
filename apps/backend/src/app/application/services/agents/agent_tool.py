@@ -92,6 +92,7 @@ class SubAgentTool(BaseTool):
             message=HumanMessage(task),
             session_id=f"{self._session_id}:subagent:{sub_agent_id}:{uuid4()}",
         )
+
         try:
             child_agent, _, payload, run_context = self._call_prepare_agent(ask, None)
             result = child_agent.invoke(payload, context=run_context)
