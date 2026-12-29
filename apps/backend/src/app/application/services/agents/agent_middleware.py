@@ -10,6 +10,7 @@ can be extracted directly in Grafana/Loki (e.g. `| json | event="agent.run.end"`
 Prompt bodies and playbook markdown are intentionally never logged.
 """
 
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -320,7 +321,7 @@ class LoggingMiddleware(AgentMiddleware):
 
 
 class SelectToolMiddleware(AgentMiddleware):
-    """Expose and execute only tools named in the agent's allowlist."""
+    """Expose and execute only tools (and catalog sub-tools) named in the agent's allowlist."""
 
     def __init__(self, allowed_tools: list[str] | None) -> None:
         self._allowed_tools = (
@@ -342,23 +343,84 @@ class SelectToolMiddleware(AgentMiddleware):
         name = getattr(tool, "name", None)
         return name if isinstance(name, str) else None
 
+    def _allowed_catalog_names(self, tool: Any) -> frozenset[str] | None:
+        """Allowed remote tool names for a catalog dispatcher, or None if unrestricted."""
+        if self._allowed_tools is None:
+            return None
+        arg_name = getattr(tool, "tool_name_arg", None)
+        if not isinstance(arg_name, str):
+            return None
+        if self._tool_name(tool) in self._allowed_tools:
+            return None
+        available = getattr(tool, "available_tool_names", frozenset())
+        return self._allowed_tools & set(available)
+
     def _is_allowed(self, tool: Any) -> bool:
         if self._allowed_tools is None:
             return True
         if getattr(tool, "allowlist_exempt", False) is True:
             return True
-        return self._tool_name(tool) in self._allowed_tools
+        if self._tool_name(tool) in self._allowed_tools:
+            return True
+        return bool(self._allowed_catalog_names(tool))
+
+    def _narrow_catalog_description(
+        self, tool: Any, allowed_names: frozenset[str]
+    ) -> Any:
+        """Hide disallowed remote tools from the model-visible catalog description."""
+        description = getattr(tool, "description", None)
+        marker = "\n\nAvailable MCP tools:\n"
+        if not isinstance(description, str) or marker not in description:
+            return tool
+        catalog = getattr(tool, "mcp_tool_catalog", None)
+        if not isinstance(catalog, list):
+            return tool
+        filtered = [
+            entry
+            for entry in catalog
+            if isinstance(entry, dict) and entry.get("name") in allowed_names
+        ]
+        head = description.split(marker)[0]
+        try:
+            narrowed_tool = tool.model_copy(
+                update={"description": f"{head}{marker}{json.dumps(filtered, default=str)}"}
+            )
+            if hasattr(narrowed_tool, "_mcp_tool_catalog"):
+                narrowed_tool._mcp_tool_catalog = filtered
+            return narrowed_tool
+        except Exception:
+            return tool
 
     def _filter_request(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
         if self._allowed_tools is None:
             return request
 
-        tools = [
-            tool
-            for tool in request.tools or []
-            if self._is_allowed(tool)
-        ]
+        tools = []
+        for tool in request.tools or []:
+            if not self._is_allowed(tool):
+                continue
+            allowed_names = self._allowed_catalog_names(tool)
+            if allowed_names is not None:
+                tool = self._narrow_catalog_description(tool, allowed_names)
+            tools.append(tool)
         return request.override(tools=tools)
+
+    def _is_allowed_call(self, request: ToolCallRequest) -> bool:
+        tool = request.tool
+        if tool is None or not self._is_allowed(tool):
+            return False
+        allowed_names = self._allowed_catalog_names(tool)
+        if allowed_names is None:
+            return True
+        args = request.tool_call.get("args")
+        if not isinstance(args, dict):
+            return True
+        requested = args.get(getattr(tool, "tool_name_arg"))
+        if not isinstance(requested, str):
+            return True
+        if requested in ("list_tools", "__list_tools__"):
+            return False
+        return requested in allowed_names
 
     def wrap_model_call(
         self,
@@ -395,10 +457,7 @@ class SelectToolMiddleware(AgentMiddleware):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
     ) -> ToolMessage | Command[Any]:
-        if (
-            request.tool is not None
-            and not self._is_allowed(request.tool)
-        ):
+        if not self._is_allowed_call(request):
             return self._rejected_tool_response(request)
         return handler(request)
 
@@ -407,10 +466,7 @@ class SelectToolMiddleware(AgentMiddleware):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
-        if (
-            request.tool is not None
-            and not self._is_allowed(request.tool)
-        ):
+        if not self._is_allowed_call(request):
             return self._rejected_tool_response(request)
 
         return await handler(request)

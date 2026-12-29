@@ -3,7 +3,7 @@ import concurrent.futures
 import json
 import logging
 import time
-from typing import Any, Type
+from typing import Any, ClassVar, Type
 
 from fastmcp import Client
 from fastmcp.client.auth import BearerAuth
@@ -29,6 +29,7 @@ class AgniMcpClientTool(Tool):
         "Use it to discover and call available Agni MCP tools."
     )
     args_schema: Type[BaseModel] = AgniMcpCallInput
+    tool_name_arg: ClassVar[str] = "tool_name"
 
     mcp_server_url: str = Field(
         description="MCP server URL (SSE or Streamable HTTP endpoint).")
@@ -40,6 +41,11 @@ class AgniMcpClientTool(Tool):
     )
 
     _cached_token: str | None = PrivateAttr(default=None)
+    _mcp_tool_catalog: list[dict[str, Any]] = PrivateAttr(default_factory=list)
+
+    @property
+    def mcp_tool_catalog(self) -> list[dict[str, Any]]:
+        return list(self._mcp_tool_catalog)
 
     def _auth(self) -> str | None:
         if self.api_key is None:
@@ -154,6 +160,7 @@ class AgniMcpClientTool(Tool):
     def refresh_description_with_tools(self) -> str:
         """Fetch tools from Spring Boot MCP and append their schemas to this tool's description."""
         tools = self.list_tools()
+        self._mcp_tool_catalog = tools
         formatted = json.dumps(tools, default=str)
         base_desc = self.description.split("\n\nAvailable MCP tools:")[0]
         self.description = f"{base_desc}\n\nAvailable MCP tools:\n{formatted}"
@@ -178,6 +185,7 @@ class AgniMcpClientTool(Tool):
                         }
                         for t in tools
                     ]
+                    self._mcp_tool_catalog = catalog
                     elapsed_ms = (time.perf_counter() - start) * 1000
                     logger.info(
                         "agni.mcp.call.success tool_name=%s mode=catalog count=%d elapsed_ms=%.1f",
