@@ -51,6 +51,9 @@ async def dispatcher_loop(
 async def _main() -> None:
     from app.api.dependencies import get_database
     from app.infra.config import get_settings
+    from app.infra.logging import configure_logging
+
+    configure_logging()
 
     database_url = get_settings().database_url
     if not database_url:
