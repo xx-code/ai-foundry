@@ -425,6 +425,9 @@ def _validate_database_url(database_url: str) -> None:
 async def _main() -> None:
     from app.api.dependencies import get_crypto, get_database
     from app.infra.config import get_settings
+    from app.infra.logging import configure_logging
+
+    configure_logging()
 
     settings = get_settings()
     database_url = settings.database_url
